@@ -40,7 +40,11 @@ enum Persistence {
         let wantsCloud = iCloudEnabledByUser && hasCloudEntitlement
         if wantsCloud {
             do {
-                let config = ModelConfiguration(schema: schema, cloudKitDatabase: .automatic)
+                let config = if let url = unsandboxedStoreURL {
+                    ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .automatic)
+                } else {
+                    ModelConfiguration(schema: schema, cloudKitDatabase: .automatic)
+                }
                 return (try ModelContainer(for: schema, configurations: [config]), .iCloud)
             } catch {
                 // Fall through to a local store rather than refusing to launch.
@@ -53,9 +57,36 @@ enum Persistence {
         return localContainer(schema, reason: reason)
     }
 
+    /// Where an **unsandboxed** build keeps its store, or `nil` to use SwiftData's
+    /// default location.
+    ///
+    /// SwiftData's default is `Application Support/default.store`. Inside the app
+    /// sandbox that path is private to the app, but an unsigned (unsandboxed) Mac
+    /// build resolves it to `~/Library/Application Support/default.store` — a file
+    /// any other unsandboxed SwiftData process also defaults to. Apple's
+    /// `icloudmailagent` is one: it opened a Lang Coach library there and
+    /// lightweight-migrated it to its own schema, dropping every table. So
+    /// unsandboxed builds get a file of their own. Sandboxed builds keep the
+    /// default path so existing installs find their library where it already is.
+    static var unsandboxedStoreURL: URL? {
+        #if os(macOS)
+        guard ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] == nil else { return nil }
+        let base = URL.applicationSupportDirectory
+            .appending(path: Bundle.main.bundleIdentifier ?? "com.byisaacs.LangCoach", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        return base.appending(path: "LangCoach.store")
+        #else
+        return nil
+        #endif
+    }
+
     private static func localContainer(_ schema: Schema, reason: String) -> (ModelContainer, Mode) {
         do {
-            let config = ModelConfiguration(schema: schema, cloudKitDatabase: .none)
+            let config = if let url = unsandboxedStoreURL {
+                ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
+            } else {
+                ModelConfiguration(schema: schema, cloudKitDatabase: .none)
+            }
             return (try ModelContainer(for: schema, configurations: [config]), .localOnly(reason: reason))
         } catch {
             // The on-disk store is unreadable (e.g. a failed migration). Launching
