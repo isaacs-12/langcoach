@@ -36,6 +36,7 @@ struct AppServices {
 
     /// Kick off everything that should happen at launch. Safe to call again.
     func start() {
+        Persistence.queueExistingRecordsForUpload(in: container, mode: syncMonitor.mode)
         googleAuth.start()
         #if os(macOS)
         folderManager.start()

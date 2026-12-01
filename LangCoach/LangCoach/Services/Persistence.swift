@@ -67,6 +67,41 @@ enum Persistence {
         }
     }
 
+    /// One-time, the first time a library is opened with iCloud on: mark every
+    /// existing record as changed so it is queued for upload.
+    ///
+    /// CloudKit mirroring exports records from the store's change history. A
+    /// library created before sync existed may have no such history for its
+    /// older records, which would leave them stranded on the device that made
+    /// them — the notes would simply never appear on the phone. Nudging each
+    /// record once guarantees they are all sent. (On a device whose store is
+    /// still empty this does nothing and just records that it ran.)
+    @MainActor
+    static func queueExistingRecordsForUpload(in container: ModelContainer, mode: Mode) {
+        let key = "sync.didQueueExistingRecords"
+        guard mode == .iCloud, !UserDefaults.standard.bool(forKey: key) else { return }
+        let context = container.mainContext
+        let nudge: TimeInterval = 0.001
+        for doc in (try? context.fetch(FetchDescriptor<StudyDocument>())) ?? [] {
+            doc.importedAt = doc.importedAt.addingTimeInterval(nudge)
+        }
+        for folder in (try? context.fetch(FetchDescriptor<NoteFolder>())) ?? [] {
+            folder.createdAt = folder.createdAt.addingTimeInterval(nudge)
+        }
+        for deck in (try? context.fetch(FetchDescriptor<Deck>())) ?? [] {
+            deck.createdAt = deck.createdAt.addingTimeInterval(nudge)
+        }
+        for card in (try? context.fetch(FetchDescriptor<Flashcard>())) ?? [] {
+            card.createdAt = card.createdAt.addingTimeInterval(nudge)
+        }
+        do {
+            try context.save()
+            UserDefaults.standard.set(true, forKey: key)
+        } catch {
+            // Leave the flag unset so the next launch tries again.
+        }
+    }
+
     /// Whether this build was signed with the iCloud (CloudKit) capability.
     static var hasCloudEntitlement: Bool {
         #if os(macOS)

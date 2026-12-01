@@ -89,10 +89,13 @@ final class DriveSync {
     func syncIfStale() async {
         guard isLinked, !isSyncing else { return }
         if let lastSync, Date().timeIntervalSince(lastSync) < Self.autoSyncInterval { return }
-        await sync()
+        await sync(userInitiated: false)
     }
 
-    func sync() async {
+    /// - Parameter userInitiated: when false (an automatic background check), a
+    ///   transient failure such as being offline is not reported — nobody asked,
+    ///   and a warning banner every time the app opens on a plane helps no one.
+    func sync(userInitiated: Bool = true) async {
         guard let folderID, !isSyncing else { return }
         status = .syncing("Connecting to Google Drive…")
         let token: String
@@ -102,7 +105,9 @@ final class DriveSync {
             status = .needsSignIn
             return
         } catch {
-            status = .failed("Couldn't reach Google. Your notes are unchanged; sync will retry later.")
+            status = userInitiated
+                ? .failed("Couldn't reach Google. Your notes are unchanged; sync will retry later.")
+                : .idle
             return
         }
 
@@ -190,7 +195,9 @@ final class DriveSync {
             }
         } catch {
             try? context.save()
-            status = .failed("Sync was interrupted (\(error.localizedDescription)). It will pick up where it left off.")
+            status = userInitiated || !(error is URLError)
+                ? .failed("Sync was interrupted (\(error.localizedDescription)). It will pick up where it left off.")
+                : .idle
         }
     }
 

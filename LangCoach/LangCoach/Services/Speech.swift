@@ -26,13 +26,21 @@ final class Speaker {
         rate = stored ?? 0.44
     }
 
-    /// The best installed Korean voice (enhanced/premium if the user downloaded one).
+    /// The best installed Korean voice (enhanced/premium if the user downloaded
+    /// one). Enumerating voices is slow, so the result is remembered briefly —
+    /// long enough for a screen of rows, short enough to notice a new download.
     private var voice: AVSpeechSynthesisVoice? {
-        AVSpeechSynthesisVoice.speechVoices()
+        if let cachedAt, Date().timeIntervalSince(cachedAt) < 60 { return cachedVoice }
+        cachedVoice = AVSpeechSynthesisVoice.speechVoices()
             .filter { $0.language.hasPrefix("ko") }
             .max { $0.quality.rawValue < $1.quality.rawValue }
             ?? AVSpeechSynthesisVoice(language: "ko-KR")
+        cachedAt = Date()
+        return cachedVoice
     }
+
+    @ObservationIgnored private var cachedVoice: AVSpeechSynthesisVoice?
+    @ObservationIgnored private var cachedAt: Date?
 
     var hasKoreanVoice: Bool { voice != nil }
 
