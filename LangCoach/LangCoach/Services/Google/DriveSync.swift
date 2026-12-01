@@ -94,7 +94,7 @@ final class DriveSync {
 
     /// - Parameter userInitiated: when false (an automatic background check), a
     ///   transient failure such as being offline is not reported — nobody asked,
-    ///   and a warning banner every time the app opens on a plane helps no one.
+    ///   and a warning banner every time the app opens without a connection helps no one.
     func sync(userInitiated: Bool = true) async {
         guard let folderID, !isSyncing else { return }
         status = .syncing("Connecting to Google Drive…")

@@ -3,7 +3,7 @@ import Foundation
 import Observation
 
 /// Speaks Korean aloud with the system's on-device voices — it works offline,
-/// which is what makes listening drills possible on a plane.
+/// which is what makes listening drills possible with no connection.
 ///
 /// Conversation practice remains text-based ("texting"); speech is for hearing
 /// cards, phrases and numbers.

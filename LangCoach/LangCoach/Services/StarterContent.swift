@@ -2,7 +2,7 @@ import Foundation
 import SwiftData
 
 /// Bundled, hand-written study material that needs no AI and no notes — so the
-/// app is useful the moment it's installed, and on a flight with nothing set up.
+/// app is useful the moment it's installed, even offline with nothing set up.
 enum StarterContent {
     struct Pack: Decodable, Identifiable {
         struct Card: Decodable {

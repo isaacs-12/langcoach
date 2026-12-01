@@ -2,7 +2,7 @@ import Foundation
 
 /// Grades a typed answer against known-good answers **without a network call**.
 ///
-/// This is what makes drills and the offline sentence bank work on a plane. It
+/// This is what makes drills and the offline sentence bank work offline. It
 /// is deliberately forgiving about things a human tutor would wave through
 /// (spacing, punctuation, capitalization, "a"/"the") and reports near-misses as
 /// `close` so the learner sees the reference instead of a flat "wrong".

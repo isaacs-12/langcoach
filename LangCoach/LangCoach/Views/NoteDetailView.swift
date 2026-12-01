@@ -204,7 +204,7 @@ struct NoteDetailView: View {
 
     private var offlineSentencesRow: some View {
         HStack(spacing: 8) {
-            Image(systemName: "airplane").foregroundStyle(.secondary)
+            Image(systemName: "arrow.down.circle").foregroundStyle(.secondary)
             Text(sentenceCount == 0
                  ? "No offline sentences for this lesson yet"
                  : "\(sentenceCount) offline practice sentences")

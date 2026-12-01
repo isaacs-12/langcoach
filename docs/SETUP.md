@@ -9,7 +9,7 @@ iCloud sync.
 2. [TestFlight](#2-testflight) — getting it onto your phone (and friends' phones)
 3. [Google Drive sign-in that doesn't expire](#3-google-drive-sign-in-that-doesnt-expire)
 4. [Lang Coach Cloud](#4-lang-coach-cloud-shared-ai-access-with-a-hard-spend-cap) — only if you share the app
-5. [Offline checklist](#5-offline-checklist-before-a-flight)
+5. [Offline checklist](#5-offline-checklist)
 
 ---
 
@@ -140,13 +140,13 @@ daily allowance gets used. You can revoke an invite or pause the whole service i
 Check the model ids and prices in `server/src/langcoach_server/config.py` before deploying;
 they go stale, and a wrong price skews the caps by the same factor.
 
-## 5. Offline checklist (before a flight)
+## 5. Offline checklist
 
 On the phone, while still online:
 
 1. Open the app and wait for **Synced** on the Today tab, so the latest notes, cards and
    progress are on the device.
-2. Today ▸ **Prepare for a flight** — generates translation sentences (with answers) for
+2. Today ▸ **Prepare for offline** — generates translation sentences (with answers) for
    your lessons and saves them. Repeat for more.
 3. Check the *Ready for offline* card: flashcards, saved sentences, a Korean voice
    (Settings ▸ Accessibility ▸ Spoken Content ▸ Voices ▸ Korean — download an Enhanced

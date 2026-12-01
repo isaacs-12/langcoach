@@ -190,7 +190,7 @@ struct TranslateView: View {
             return "Fresh sentences, graded with detailed feedback. Each one you finish is saved for offline practice."
         case .saved:
             if bank.isEmpty {
-                return "Nothing saved yet. Use “Prepare for a flight” on the Today tab (or finish some AI sentences) to build your offline bank."
+                return "Nothing saved yet. Use “Prepare for offline” on the Today tab (or finish some AI sentences) to build your offline bank."
             }
             return coach.canUseAI
                 ? "Works offline. Answers are checked on this device against saved translations."
@@ -218,7 +218,7 @@ struct TranslateView: View {
                         .padding(.vertical, 6).padding(.horizontal, 12)
                         .background(Theme.accent.opacity(0.12), in: Capsule())
                     if bankSentence != nil {
-                        Label("Offline", systemImage: "airplane")
+                        Label("Saved", systemImage: "arrow.down.circle")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
                     }

@@ -5,7 +5,7 @@ import FoundationModels
 
 /// Apple's on-device language model (Apple Intelligence; iOS/macOS 26+ on
 /// supported hardware). It runs with no network at all, which is what lets the
-/// AI coach keep working — at reduced quality — on a plane.
+/// AI coach keep working — at reduced quality — while offline.
 enum OnDeviceModel {
     static var isAvailable: Bool {
         #if canImport(FoundationModels)

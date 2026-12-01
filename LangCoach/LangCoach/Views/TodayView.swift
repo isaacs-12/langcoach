@@ -25,6 +25,7 @@ struct TodayView: View {
     @State private var studying: StudyRequest?
     @State private var drilling: DrillRequest?
     @State private var numbers: NumbersRoute?
+    @State private var showingOfflineInfo = false
 
     private var dueCards: [Flashcard] {
         cards.filter(\.isDue).sorted { $0.dueDate < $1.dueDate }
@@ -180,7 +181,7 @@ struct TodayView: View {
     private var offlineCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label("Ready for offline", systemImage: "airplane")
+                Label("Ready for offline", systemImage: "arrow.down.circle")
                     .font(.system(.headline, design: .rounded))
                 Spacer()
                 if !coach.connectivity.isOnline {
@@ -190,7 +191,7 @@ struct TodayView: View {
                         .background(Theme.warning.opacity(0.2), in: Capsule())
                 }
             }
-            Text("Everything below works with no connection — on a plane, on the subway, anywhere.")
+            Text("Everything below works with no connection.")
                 .font(.caption).foregroundStyle(.secondary)
             readinessRow("rectangle.stack.fill", "\(cards.count) flashcards for review, quizzes and listening",
                          ok: !cards.isEmpty)
@@ -214,7 +215,7 @@ struct TodayView: View {
                 Button {
                     prepareOffline()
                 } label: {
-                    Label(lessonsWithoutSentences.isEmpty ? "Download more practice sentences" : "Prepare for a flight",
+                    Label(lessonsWithoutSentences.isEmpty ? "Download more for offline" : "Prepare for offline",
                           systemImage: "arrow.down.circle.fill")
                 }
                 .buttonStyle(.borderedProminent)
@@ -225,10 +226,20 @@ struct TodayView: View {
                          ? "Set up AI coaching in Settings to generate sentence packs. Starter decks below work without it."
                          : "Connect to the internet to download more sentences.")
                         .font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Text("Generates translation sentences with answers for your lessons and saves them on this device.")
-                        .font(.caption).foregroundStyle(.secondary)
                 }
+                DisclosureGroup("What does this do?", isExpanded: $showingOfflineInfo) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        offlineInfoRow("1", "Finishes preparing any notes that don't have a study memory yet.")
+                        offlineInfoRow("2", "Asks your AI coach to write about a dozen translation sentences per lesson, each with its answer, accepted alternatives and a short grammar note. Lessons with nothing saved go first, up to 8 at a time.")
+                        offlineInfoRow("3", "Saves them on this device and syncs them to your others. Translate then checks your answers on-device, no connection needed.")
+                        Text("It uses a small amount of your AI allowance (one short request per lesson) and never deletes anything. Run it again whenever you want more sentences. Flashcards, quizzes, listening and the number trainer are always available offline and need no preparation.")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .padding(.top, 2)
+                    }
+                    .padding(.top, 6)
+                }
+                .font(.caption)
+                .tint(Theme.accent)
             }
             if let error = processor.lastError {
                 Text(error).font(.caption).foregroundStyle(Theme.danger)
@@ -236,6 +247,18 @@ struct TodayView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .cardSurface(padding: 18)
+    }
+
+    private func offlineInfoRow(_ number: String, _ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(number)
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(.white)
+                .frame(width: 16, height: 16)
+                .background(Theme.accent, in: Circle())
+            Text(text).font(.caption).foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func readinessRow(_ icon: String, _ text: String, ok: Bool) -> some View {

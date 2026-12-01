@@ -96,7 +96,7 @@ notes aren't re-sent in full with every message, which keeps token usage low.
 ### ☀️ Today — pick up and practice
 
 What's due, a streak and daily goal, and one-tap sessions. An **offline readiness** card
-shows what's on the device, and *Prepare for a flight* downloads practice sentences for
+shows what's on the device, and *Prepare for offline* downloads practice sentences for
 your lessons while you still have a connection.
 
 ### 📚 Library — your notes, organized and synced
