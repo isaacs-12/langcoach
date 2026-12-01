@@ -64,6 +64,35 @@ if [ "$STATUS" -eq 0 ] && [ "$PLATFORM" = "macOS" ] && [ "${SKIP_LAUNCH_SMOKE:-}
 $(grep -iE 'fatal|error|couldn.t be opened|CoreData|SwiftData' launch.log | head -25 || true)"
 fi
 
+# Launch smoke test (iOS): install the build in a simulator and check it is
+# still running after 20 seconds.
+if [ "$STATUS" -eq 0 ] && [ "$PLATFORM" = "iOS" ] && [ "${SKIP_LAUNCH_SMOKE:-}" != "1" ]; then
+  APP="build/ci-iOS/Build/Products/Debug-iphonesimulator/LangCoach.app"
+  BUNDLE_ID="com.byisaacs.LangCoach"
+  DEVICE="$(xcrun simctl list devices available -j \
+    | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid // empty')"
+  if [ -z "$DEVICE" ]; then
+    SMOKE="skipped: no iPhone simulator available on this runner"
+  else
+    {
+      xcrun simctl boot "$DEVICE" 2>&1 || true
+      xcrun simctl bootstatus "$DEVICE" -b 2>&1 | tail -1
+      xcrun simctl install "$DEVICE" "$APP" 2>&1
+      xcrun simctl launch "$DEVICE" "$BUNDLE_ID" 2>&1
+    } > launch.log || true
+    sleep 20
+    if xcrun simctl spawn "$DEVICE" launchctl list 2>/dev/null | grep -q "$BUNDLE_ID"; then
+      SMOKE="launched in the simulator and stayed up for 20s"
+    else
+      SMOKE="app is not running 20s after launch in the simulator
+$(tail -15 launch.log)"
+      STATUS=1; CONCLUSION=failure; TITLE="iOS launch smoke test failed"
+    fi
+    xcrun simctl shutdown "$DEVICE" >/dev/null 2>&1 || true
+  fi
+  echo "Launch smoke test: $SMOKE"
+fi
+
 BODY="$(printf '### Errors\n```\n%s\n```\n### Warnings\n```\n%s\n```\n### Launch smoke test\n```\n%s\n```\n### Log tail\n```\n%s\n```\n' \
   "${ERRORS:-none}" "${WARNINGS:-none}" "$SMOKE" "$(tail -25 "$LOG" | sed "s#$PWD/##g")")"
 
