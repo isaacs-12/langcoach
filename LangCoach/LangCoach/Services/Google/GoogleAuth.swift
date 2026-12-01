@@ -21,11 +21,16 @@ final class GoogleAuth: NSObject {
 
     private static let refreshAccount = "google.refreshToken"
     private static let emailDefaultsKey = "googleEmail"
+    private static let reconnectDefaultsKey = "googleNeedsReconnect"
 
     /// Whether a refresh token is on hand (so we can mint access tokens silently).
     private(set) var isSignedIn = false
     /// Connected account's email, when known — for display only.
     private(set) var email: String?
+    /// Set when Google rejected the stored grant (revoked, or expired by
+    /// Google's 7-day limit for OAuth apps still in "Testing"). The UI shows a
+    /// "Reconnect" prompt instead of quietly failing to sync.
+    private(set) var needsReconnect = false
 
     /// In-memory access token and its expiry. Never persisted.
     private var accessToken: String?
@@ -47,6 +52,7 @@ final class GoogleAuth: NSObject {
     func start() {
         isSignedIn = Keychain.get(account: Self.refreshAccount) != nil
         email = UserDefaults.standard.string(forKey: Self.emailDefaultsKey)
+        needsReconnect = !isSignedIn && UserDefaults.standard.bool(forKey: Self.reconnectDefaultsKey)
     }
 
     // MARK: - Public API
@@ -89,31 +95,48 @@ final class GoogleAuth: NSObject {
         UserDefaults.standard.removeObject(forKey: Self.emailDefaultsKey)
         email = nil
         isSignedIn = false
+        setNeedsReconnect(false)
         if let refresh { Task { await Self.revoke(refresh) } }
     }
 
     /// A valid access token, refreshing if the cached one is missing or near
-    /// expiry. Returns nil when not signed in or refresh fails.
-    func validAccessToken() async -> String? {
+    /// expiry.
+    ///
+    /// Throws `.notSignedIn` when there's no grant, `.refreshRejected` when
+    /// Google has invalidated it (the user must sign in again), and `.network`
+    /// (or the underlying error) for transient failures — which leave the
+    /// sign-in untouched so it works again once the connection is back.
+    func accessToken() async throws -> String {
         if let accessToken, let accessTokenExpiry, accessTokenExpiry.timeIntervalSinceNow > 60 {
             return accessToken
         }
         guard let refresh = Keychain.get(account: Self.refreshAccount) else {
             isSignedIn = false
-            return nil
+            throw GoogleAuthError.notSignedIn
         }
         do {
             try await refreshTokens(using: refresh)
-            return accessToken
-        } catch {
-            // A revoked / expired refresh token means we're effectively signed
-            // out; surface that so the UI can prompt re-auth.
-            if case GoogleAuthError.refreshRejected = error {
-                Keychain.delete(account: Self.refreshAccount)
-                isSignedIn = false
-            }
-            return nil
+        } catch GoogleAuthError.refreshRejected {
+            // Only a definitive rejection ends the session.
+            Keychain.delete(account: Self.refreshAccount)
+            accessToken = nil
+            accessTokenExpiry = nil
+            isSignedIn = false
+            setNeedsReconnect(true)
+            throw GoogleAuthError.refreshRejected
         }
+        guard let accessToken else { throw GoogleAuthError.network }
+        return accessToken
+    }
+
+    /// Convenience for callers that just want "a token if one can be had".
+    func validAccessToken() async -> String? {
+        try? await accessToken()
+    }
+
+    private func setNeedsReconnect(_ value: Bool) {
+        needsReconnect = value
+        UserDefaults.standard.set(value, forKey: Self.reconnectDefaultsKey)
     }
 
     // MARK: - Authorization session
@@ -177,6 +200,7 @@ final class GoogleAuth: NSObject {
         }
         applyAccessToken(token)
         isSignedIn = true
+        setNeedsReconnect(false)
         if let idToken = token.id_token, let parsed = Self.email(fromIDToken: idToken) {
             email = parsed
             UserDefaults.standard.set(parsed, forKey: Self.emailDefaultsKey)
@@ -207,9 +231,18 @@ final class GoogleAuth: NSObject {
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw GoogleAuthError.network }
         guard http.statusCode == 200 else {
-            // 400/401 from the token endpoint on a refresh means the grant is dead.
-            if fields["grant_type"] == "refresh_token" { throw GoogleAuthError.refreshRejected }
             let detail = String(data: data, encoding: .utf8) ?? "\(http.statusCode)"
+            if fields["grant_type"] == "refresh_token" {
+                // Only `invalid_grant` (or a 401) means the refresh token itself is
+                // dead. Anything else — 5xx, 429, a proxy error page — is transient
+                // and must NOT sign the user out.
+                struct OAuthError: Decodable { let error: String }
+                let code = (try? JSONDecoder().decode(OAuthError.self, from: data))?.error
+                if code == "invalid_grant" || http.statusCode == 401 {
+                    throw GoogleAuthError.refreshRejected
+                }
+                throw GoogleAuthError.network
+            }
             throw GoogleAuthError.tokenExchange(detail)
         }
         return try JSONDecoder().decode(TokenResponse.self, from: data)
@@ -283,6 +316,7 @@ enum GoogleAuthError: LocalizedError {
     case cancelled
     case cannotStart
     case noAuthorizationCode
+    case notSignedIn
     case network
     case tokenExchange(String)
     case refreshRejected
@@ -298,12 +332,14 @@ enum GoogleAuthError: LocalizedError {
             return "Couldn't start the Google sign-in window."
         case .noAuthorizationCode:
             return "Google didn't return an authorization code."
+        case .notSignedIn:
+            return "Sign in to Google to sync notes from Drive."
         case .network:
-            return "Network error talking to Google."
+            return "Couldn't reach Google. Check your connection and try again."
         case .tokenExchange(let detail):
             return "Google sign-in failed: \(detail)"
         case .refreshRejected:
-            return "Your Google session expired. Please sign in again."
+            return "Google needs you to sign in again."
         case .driveScopeMissing(let granted):
             return "Google Drive access wasn't granted (Google granted: \(granted)). Sign in again and make sure the “See and download all your Google Drive files” checkbox is turned on."
         }

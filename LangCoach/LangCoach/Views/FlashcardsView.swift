@@ -1,5 +1,5 @@
-import SwiftUI
 import SwiftData
+import SwiftUI
 
 /// Sidebar selection: a single deck, or the cross-deck "All Decks" pool.
 private enum DeckSelection: Hashable {
@@ -13,31 +13,20 @@ struct FlashcardsView: View {
 
     @State private var selection: DeckSelection? = .all
     @State private var studying: StudyRequest?
-    @State private var addingCard = false
-    @State private var addCardDeck: Deck?
+    @State private var drilling: DrillRequest?
     @State private var creatingDeck = false
     @State private var newDeckName = ""
+    @State private var pendingDelete: Deck?
 
     /// Every card across every deck — the pool for cross-set study.
-    private var allCards: [Flashcard] { decks.flatMap(\.cards) }
+    private var allCards: [Flashcard] { decks.flatMap(\.allCards) }
 
     var body: some View {
         Group {
             if decks.isEmpty {
-                CalloutView(
-                    systemImage: "rectangle.on.rectangle.angled",
-                    title: "No decks yet",
-                    message: "Create a deck and add cards by hand, or go to Library and let the AI pull vocabulary straight from your notes.",
-                    actionTitle: "New deck",
-                    action: { creatingDeck = true }
-                )
+                emptyState
             } else {
-                HSplitView {
-                    deckList
-                        .frame(minWidth: 220, idealWidth: 260, maxWidth: 320)
-                    deckDetail
-                        .frame(minWidth: 380, maxWidth: .infinity)
-                }
+                content
             }
         }
         .navigationTitle("Flashcards")
@@ -48,90 +37,164 @@ struct FlashcardsView: View {
                 }
             }
         }
-        .sheet(item: $studying) { request in
+        .sessionCover(item: $studying) { request in
             StudySessionView(title: request.title, cards: request.cards)
         }
-        .sheet(isPresented: $addingCard) {
-            if let deck = addCardDeck {
-                CardEditorView(deck: deck)
-            }
+        .sessionCover(item: $drilling) { request in
+            DrillSessionView(request: request)
         }
         .alert("New deck", isPresented: $creatingDeck) {
             TextField("Deck name", text: $newDeckName)
             Button("Create") { createDeck() }
             Button("Cancel", role: .cancel) { newDeckName = "" }
         }
+        .confirmationDialog(
+            "Delete “\(pendingDelete?.name ?? "")”?",
+            isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Delete deck and its cards", role: .destructive) {
+                if let deck = pendingDelete { delete(deck) }
+                pendingDelete = nil
+            }
+            Button("Cancel", role: .cancel) { pendingDelete = nil }
+        } message: {
+            Text("This removes \(pendingDelete?.allCards.count ?? 0) cards and their review history from all your devices.")
+        }
     }
 
-    private var deckList: some View {
-        List(selection: $selection) {
-            Section {
+    private var emptyState: some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                CalloutView(
+                    systemImage: "rectangle.on.rectangle.angled",
+                    title: "No decks yet",
+                    message: "Create a deck and add cards by hand, let the AI pull vocabulary from a note in your Library, or start with a ready-made travel deck.",
+                    actionTitle: "New deck",
+                    action: { creatingDeck = true }
+                )
+                .frame(minHeight: 320)
+                VStack(spacing: 8) {
+                    ForEach(StarterContent.packs) { pack in
+                        Button {
+                            _ = StarterContent.install(pack, in: context)
+                        } label: {
+                            Label("Add “\(pack.name)”", systemImage: pack.symbol)
+                                .frame(maxWidth: 340)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+                .padding(.bottom, 30)
+            }
+        }
+    }
+
+    #if os(macOS)
+    private var content: some View {
+        HSplitView {
+            List(selection: $selection) { deckRows }
+                .frame(minWidth: 220, idealWidth: 260, maxWidth: 320)
+            Group {
+                switch selection {
+                case .all, .none:
+                    AllDecksDetailView(cards: allCards, onStudy: { studying = $0 }, onDrill: { drilling = $0 })
+                case .deck(let deck):
+                    DeckDetailView(deck: deck, allCards: allCards,
+                                   onStudy: { studying = $0 }, onDrill: { drilling = $0 })
+                        .id(deck.persistentModelID)
+                }
+            }
+            .frame(minWidth: 380, maxWidth: .infinity)
+        }
+    }
+    #else
+    private var content: some View {
+        List { deckRows }
+            .navigationDestination(for: DeckSelection.self) { destination in
+                switch destination {
+                case .all:
+                    AllDecksDetailView(cards: allCards, onStudy: { studying = $0 }, onDrill: { drilling = $0 })
+                case .deck(let deck):
+                    DeckDetailView(deck: deck, allCards: allCards,
+                                   onStudy: { studying = $0 }, onDrill: { drilling = $0 })
+                }
+            }
+    }
+    #endif
+
+    @ViewBuilder
+    private var deckRows: some View {
+        Section {
+            row(for: .all) {
                 HStack {
                     Label("All Decks", systemImage: "square.stack.3d.up")
                         .font(.body.weight(.medium))
                     Spacer()
-                    let starred = allCards.lazy.filter(\.isStarred).count
-                    if starred > 0 {
-                        Label("\(starred)", systemImage: "star.fill")
-                            .font(.caption2)
-                            .foregroundStyle(Theme.warning)
-                    }
+                    let due = allCards.lazy.filter(\.isDue).count
+                    if due > 0 { dueBadge(due) }
                 }
                 .padding(.vertical, 3)
-                .tag(DeckSelection.all)
             }
-            Section("Decks") {
-                ForEach(decks) { deck in
+        }
+        Section("Decks") {
+            ForEach(decks) { deck in
+                row(for: .deck(deck)) {
                     HStack(spacing: 10) {
                         Image(systemName: "rectangle.stack.fill")
                             .font(.system(size: 15))
                             .foregroundStyle(Theme.accent)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(deck.name).font(.body.weight(.medium)).lineLimit(1)
-                            Text("\(deck.cards.count) card\(deck.cards.count == 1 ? "" : "s")")
+                            Text("\(deck.allCards.count) card\(deck.allCards.count == 1 ? "" : "s")")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        if deck.dueCount > 0 {
-                            Text("\(deck.dueCount)")
-                                .font(.caption2.bold().monospacedDigit())
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 7).padding(.vertical, 2)
-                                .background(Theme.brandGradient, in: Capsule())
-                        }
+                        if deck.dueCount > 0 { dueBadge(deck.dueCount) }
                     }
                     .padding(.vertical, 3)
-                    .tag(DeckSelection.deck(deck))
-                    .contextMenu {
-                        Button(role: .destructive) { delete(deck) } label: {
-                            Label("Delete deck", systemImage: "trash")
-                        }
+                }
+                .contextMenu {
+                    Button(role: .destructive) { pendingDelete = deck } label: {
+                        Label("Delete deck", systemImage: "trash")
+                    }
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    Button(role: .destructive) { pendingDelete = deck } label: {
+                        Label("Delete", systemImage: "trash")
                     }
                 }
             }
         }
     }
 
+    /// A list row that selects (macOS split view) or pushes (iOS stack).
     @ViewBuilder
-    private var deckDetail: some View {
-        switch selection {
-        case .all, .none:
-            AllDecksDetailView(cards: allCards, onStudy: { studying = $0 })
-        case .deck(let deck):
-            DeckDetailView(deck: deck,
-                           onStudy: { studying = $0 },
-                           onAddCard: { addCardDeck = deck; addingCard = true })
-        }
+    private func row<Content: View>(for target: DeckSelection, @ViewBuilder content: () -> Content) -> some View {
+        #if os(macOS)
+        content().tag(target)
+        #else
+        NavigationLink(value: target) { content() }
+        #endif
+    }
+
+    private func dueBadge(_ count: Int) -> some View {
+        Text("\(count)")
+            .font(.caption2.bold().monospacedDigit())
+            .foregroundStyle(.white)
+            .padding(.horizontal, 7).padding(.vertical, 2)
+            .background(Theme.brandGradient, in: Capsule())
+            .accessibilityLabel("\(count) due")
     }
 
     private func createDeck() {
         let name = newDeckName.trimmingCharacters(in: .whitespaces)
+        newDeckName = ""
         guard !name.isEmpty else { return }
         let deck = Deck(name: name)
         context.insert(deck)
         try? context.save()
         selection = .deck(deck)
-        newDeckName = ""
     }
 
     private func delete(_ deck: Deck) {
@@ -143,15 +206,13 @@ struct FlashcardsView: View {
 
 // MARK: - All-decks detail
 
-/// Cross-set study landing: study all cards or starred cards spanning every deck.
+/// Cross-set study landing: study or quiz cards spanning every deck.
 private struct AllDecksDetailView: View {
     let cards: [Flashcard]
     var onStudy: (StudyRequest) -> Void
+    var onDrill: (DrillRequest) -> Void
 
     @State private var showSetup = false
-
-    private var starredCount: Int { cards.filter(\.isStarred).count }
-    private var dueCount: Int { cards.filter(\.isDue).count }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -159,34 +220,62 @@ private struct AllDecksDetailView: View {
                 PaneHeader(systemImage: "square.stack.3d.up.fill",
                            title: "All Decks",
                            subtitle: "Every card across every deck") {
-                    Button { showSetup = true } label: {
-                        Label("Study", systemImage: "play.fill")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .tint(Theme.accent)
-                    .disabled(cards.isEmpty)
-                    .popover(isPresented: $showSetup, arrowEdge: .bottom) {
-                        StudySetupView(title: "All Decks", pool: cards) { request in
-                            showSetup = false
-                            onStudy(request)
-                        }
-                    }
+                    StudyButton(title: "All Decks", pool: cards, distractorPool: cards,
+                                showSetup: $showSetup, onStudy: onStudy, onDrill: onDrill)
                 }
-                HStack(spacing: 10) {
-                    StatBadge(value: "\(dueCount)", label: "Due", tint: Theme.accent)
-                    StatBadge(value: "\(starredCount)", label: "Starred", tint: Theme.warning)
-                    StatBadge(value: "\(cards.count)", label: "Total", tint: .secondary)
-                    Spacer()
-                }
+                DeckStats(cards: cards)
             }
             .padding()
             Divider()
             CalloutView(systemImage: "square.stack.3d.up",
                         title: "Study across all decks",
-                        message: "Tap Study to review every card or just your starred cards, in order or shuffled.")
+                        message: "Tap Study to review what's due, everything, or just your starred cards — as flashcards or a quick quiz.")
         }
         .background(PracticeBackground())
+        .navigationTitle("All Decks")
+        .inlineNavigationTitle()
+    }
+}
+
+private struct DeckStats: View {
+    let cards: [Flashcard]
+
+    var body: some View {
+        HStack(spacing: 10) {
+            StatBadge(value: "\(cards.filter(\.isDue).count)", label: "Due", tint: Theme.accent)
+            StatBadge(value: "\(cards.filter(\.isStarred).count)", label: "Starred", tint: Theme.warning)
+            StatBadge(value: "\(cards.count)", label: "Total", tint: .secondary)
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+/// The "Study" button with its setup popover.
+private struct StudyButton: View {
+    let title: String
+    let pool: [Flashcard]
+    let distractorPool: [Flashcard]
+    @Binding var showSetup: Bool
+    var onStudy: (StudyRequest) -> Void
+    var onDrill: (DrillRequest) -> Void
+
+    var body: some View {
+        Button { showSetup = true } label: {
+            Label("Study", systemImage: "play.fill")
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.large)
+        .tint(Theme.accent)
+        .disabled(pool.isEmpty)
+        .popover(isPresented: $showSetup, arrowEdge: .bottom) {
+            StudySetupView(title: title, pool: pool, distractorPool: distractorPool) { request in
+                showSetup = false
+                onStudy(request)
+            } onDrill: { request in
+                showSetup = false
+                onDrill(request)
+            }
+        }
     }
 }
 
@@ -194,11 +283,26 @@ private struct AllDecksDetailView: View {
 
 private struct DeckDetailView: View {
     @Bindable var deck: Deck
+    let allCards: [Flashcard]
     var onStudy: (StudyRequest) -> Void
-    var onAddCard: () -> Void
+    var onDrill: (DrillRequest) -> Void
 
     @Environment(\.modelContext) private var context
     @State private var showSetup = false
+    @State private var addingCard = false
+    @State private var editing: Flashcard?
+    @State private var search = ""
+    @State private var renaming = false
+    @State private var renameText = ""
+
+    private var visibleCards: [Flashcard] {
+        let sorted = deck.allCards.sorted { $0.createdAt > $1.createdAt }
+        let query = search.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { return sorted }
+        return sorted.filter {
+            $0.korean.localizedCaseInsensitiveContains(query) || $0.english.localizedCaseInsensitiveContains(query)
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -206,45 +310,56 @@ private struct DeckDetailView: View {
                 PaneHeader(systemImage: "rectangle.stack.fill",
                            title: deck.name,
                            subtitle: deck.detail) {
-                    Button(action: onAddCard) { Label("Add card", systemImage: "plus") }
+                    Button { addingCard = true } label: { Label("Add", systemImage: "plus") }
                         .buttonStyle(.bordered)
                         .controlSize(.large)
-                    Button { showSetup = true } label: { Label("Study", systemImage: "play.fill") }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-                        .tint(Theme.accent)
-                        .disabled(deck.cards.isEmpty)
-                        .popover(isPresented: $showSetup, arrowEdge: .bottom) {
-                            StudySetupView(title: deck.name, pool: deck.cards) { request in
-                                showSetup = false
-                                onStudy(request)
-                            }
-                        }
+                    StudyButton(title: deck.name, pool: deck.allCards, distractorPool: allCards,
+                                showSetup: $showSetup, onStudy: onStudy, onDrill: onDrill)
                 }
-                HStack(spacing: 10) {
-                    StatBadge(value: "\(deck.dueCount)", label: "Due", tint: Theme.accent)
-                    StatBadge(value: "\(deck.cards.filter(\.isStarred).count)", label: "Starred", tint: Theme.warning)
-                    StatBadge(value: "\(deck.cards.count)", label: "Total", tint: .secondary)
-                    Spacer()
-                }
+                DeckStats(cards: deck.allCards)
             }
             .padding()
             Divider()
-            cardTable
+            cardList
         }
         .background(PracticeBackground())
+        .navigationTitle(deck.name)
+        .inlineNavigationTitle()
+        .toolbar {
+            ToolbarItem(placement: .secondaryAction) {
+                Button {
+                    renameText = deck.name
+                    renaming = true
+                } label: {
+                    Label("Rename deck", systemImage: "pencil")
+                }
+            }
+        }
+        .sheet(isPresented: $addingCard) { CardEditorView(deck: deck) }
+        .sheet(item: $editing) { card in CardEditorView(deck: deck, card: card) }
+        .alert("Rename deck", isPresented: $renaming) {
+            TextField("Deck name", text: $renameText)
+            Button("Rename") {
+                let trimmed = renameText.trimmingCharacters(in: .whitespaces)
+                if !trimmed.isEmpty {
+                    deck.name = trimmed
+                    try? context.save()
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
     }
 
     @ViewBuilder
-    private var cardTable: some View {
-        if deck.cards.isEmpty {
+    private var cardList: some View {
+        if deck.allCards.isEmpty {
             CalloutView(systemImage: "plus.rectangle.on.rectangle",
                         title: "No cards in this deck",
                         message: "Add cards manually, or extract them from a note in your Library.",
-                        actionTitle: "Add a card", action: onAddCard)
+                        actionTitle: "Add a card", action: { addingCard = true })
         } else {
             List {
-                ForEach(deck.cards.sorted(by: { $0.createdAt > $1.createdAt })) { card in
+                ForEach(visibleCards) { card in
                     cardRow(card)
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
@@ -252,6 +367,7 @@ private struct DeckDetailView: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            .searchable(text: $search, prompt: "Search cards")
         }
     }
 
@@ -268,15 +384,9 @@ private struct DeckDetailView: View {
             }
             .buttonStyle(.plain)
             .help(card.isStarred ? "Unstar this card" : "Star this card")
-
             VStack(alignment: .leading, spacing: 2) {
                 Text(card.korean).font(.body.weight(.semibold))
-                HStack(spacing: 6) {
-                    if !card.reading.isEmpty {
-                        Text(card.reading).font(.caption.italic()).foregroundStyle(.tertiary)
-                    }
-                    Text(card.english).font(.caption).foregroundStyle(.secondary)
-                }
+                Text(card.english).font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
             if card.isNew {
@@ -286,14 +396,16 @@ private struct DeckDetailView: View {
                     .padding(.vertical, 3).padding(.horizontal, 8)
                     .background(Theme.accent.opacity(0.12), in: Capsule())
             } else {
-                Text("due \(card.dueDate.formatted(date: .abbreviated, time: .omitted))")
-                    .font(.caption2).foregroundStyle(.tertiary)
+                Text(card.isDue ? "due" : "in \(SRS.shortDuration(card.dueDate.timeIntervalSinceNow))")
+                    .font(.caption2).foregroundStyle(card.isDue ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.tertiary))
             }
+            SpeakButton(text: card.korean, size: .footnote)
         }
         .padding(.vertical, 8).padding(.horizontal, 12)
         .background(.background.secondary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.05)))
         .contextMenu {
+            Button { editing = card } label: { Label("Edit", systemImage: "pencil") }
             Button {
                 card.isStarred.toggle()
                 try? context.save()
@@ -301,10 +413,17 @@ private struct DeckDetailView: View {
                 Label(card.isStarred ? "Unstar" : "Star",
                       systemImage: card.isStarred ? "star.slash" : "star")
             }
-            Button(role: .destructive) {
-                context.delete(card)
-                try? context.save()
-            } label: { Label("Delete card", systemImage: "trash") }
+            Button(role: .destructive) { delete(card) } label: { Label("Delete card", systemImage: "trash") }
         }
+        .swipeActions(edge: .trailing) {
+            Button(role: .destructive) { delete(card) } label: { Label("Delete", systemImage: "trash") }
+            Button { editing = card } label: { Label("Edit", systemImage: "pencil") }
+                .tint(Theme.accent)
+        }
+    }
+
+    private func delete(_ card: Flashcard) {
+        context.delete(card)
+        try? context.save()
     }
 }

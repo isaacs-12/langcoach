@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 import SwiftData
 
@@ -120,7 +121,7 @@ struct NoteReaderView: View {
                     .padding(28)
             }
             .frame(minHeight: 160, maxHeight: .infinity)
-            .background(Color(nsColor: .textBackgroundColor))
+            .background(Color.paper)
         }
     }
 
@@ -158,3 +159,4 @@ struct NoteReaderView: View {
         .background(Theme.accent.opacity(0.06))
     }
 }
+#endif

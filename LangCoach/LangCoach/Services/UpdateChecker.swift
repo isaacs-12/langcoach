@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import Foundation
 import Observation
@@ -13,7 +14,7 @@ import Observation
 @MainActor
 final class UpdateChecker {
     /// GitHub repository the app was released from.
-    static let repo = "isaacs-12/langcoach"
+    static let repo = AppInfo.repo
 
     enum Phase: Equatable {
         case idle
@@ -250,3 +251,4 @@ struct GitHubRelease: Decodable, Equatable {
         tagName.hasPrefix("v") ? String(tagName.dropFirst()) : tagName
     }
 }
+#endif

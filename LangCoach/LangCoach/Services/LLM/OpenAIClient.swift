@@ -32,7 +32,7 @@ struct OpenAIClient: LLMClient {
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await HTTPHelper.session.data(for: request)
         try HTTPHelper.validate(response, data: data)
 
         guard
@@ -45,15 +45,5 @@ struct OpenAIClient: LLMClient {
             throw LLMError.badResponse(String(data: data, encoding: .utf8) ?? "—")
         }
         return text
-    }
-}
-
-enum HTTPHelper {
-    static func validate(_ response: URLResponse, data: Data) throws {
-        guard let http = response as? HTTPURLResponse else { return }
-        guard (200...299).contains(http.statusCode) else {
-            let body = String(data: data, encoding: .utf8) ?? "—"
-            throw LLMError.http(http.statusCode, String(body.prefix(500)))
-        }
     }
 }

@@ -75,13 +75,6 @@ enum NoteSortOrder: String, CaseIterable, Identifiable {
     }
 }
 
-extension NoteFolder {
-    /// Subfolders sorted by name for stable display.
-    var sortedChildren: [NoteFolder] {
-        children.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-    }
-}
-
 // MARK: - Move-to submenu
 
 /// A "Move to ▸" submenu listing every folder (indented by depth) plus a
@@ -157,9 +150,11 @@ struct DocumentRow: View {
     @Bindable var drag: DragContext
     /// Create a new folder containing the given notes (and rename it inline).
     let onNewFolder: ([StudyDocument]) -> Void
-    /// Open a note in its own reader window (double-click or context menu).
+    /// Open a note in its own reader window (double-click or context menu; macOS).
     let onOpen: (StudyDocument) -> Void
+
     @Environment(\.modelContext) private var context
+    @Environment(NoteProcessor.self) private var processor
 
     /// The notes this row's actions apply to: the whole selection when this row
     /// is part of a multi-selection, otherwise just this note.
@@ -168,6 +163,32 @@ struct DocumentRow: View {
     }
 
     var body: some View {
+        #if os(macOS)
+        label
+            .tag(doc)
+            .contentShape(Rectangle())
+            // Double-click opens the note in its own reader window; single clicks
+            // still fall through to the List for selection.
+            .onTapGesture(count: 2) { onOpen(doc) }
+            .onDrag {
+                let docs = affectedDocs
+                drag.items = docs.map { .document($0) }
+                let label = docs.count > 1 ? "\(docs.count) notes" : doc.title
+                return NSItemProvider(object: label as NSString)
+            }
+            .contextMenu { menu }
+        #else
+        NavigationLink(value: doc) { label }
+            .contextMenu { menu }
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                Button(role: .destructive) { delete([doc]) } label: {
+                    Label("Delete", systemImage: "trash")
+                }
+            }
+        #endif
+    }
+
+    private var label: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(doc.title)
                 .font(.body.weight(.medium))
@@ -176,49 +197,67 @@ struct DocumentRow: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
-            Text("\(doc.wordCount) words · \(doc.importedAt.formatted(date: .abbreviated, time: .omitted))")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
+            HStack(spacing: 6) {
+                if processor.isDistilling(doc) {
+                    ProgressView().controlSize(.mini)
+                    Text("Preparing…")
+                } else {
+                    if doc.isFromGoogleDrive {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .help("Synced from Google Drive")
+                    }
+                    if !doc.hasMemory {
+                        Image(systemName: "brain")
+                            .foregroundStyle(Theme.warning)
+                            .help("No study memory yet")
+                    }
+                    Text("\(doc.wordCount) words · \(doc.importedAt.formatted(date: .abbreviated, time: .omitted))")
+                }
+            }
+            .font(.caption2)
+            .foregroundStyle(.tertiary)
         }
         .padding(.vertical, 4)
-        .tag(doc)
-        .contentShape(Rectangle())
-        // Double-click opens the note in its own reader window; single clicks
-        // still fall through to the List for selection.
-        .onTapGesture(count: 2) { onOpen(doc) }
-        .onDrag {
-            let docs = affectedDocs
-            drag.items = docs.map { .document($0) }
-            let label = docs.count > 1 ? "\(docs.count) notes" : doc.title
-            return NSItemProvider(object: label as NSString)
+    }
+
+    @ViewBuilder
+    private var menu: some View {
+        let docs = affectedDocs
+        #if os(macOS)
+        Button {
+            onOpen(doc)
+        } label: {
+            Label("Open in New Window", systemImage: "arrow.up.forward.square")
         }
-        .contextMenu {
-            let docs = affectedDocs
-            Button {
-                onOpen(doc)
-            } label: {
-                Label("Open in New Window", systemImage: "arrow.up.forward.square")
-            }
-            Divider()
-            Button {
-                onNewFolder(docs)
-            } label: {
-                Label(docs.count > 1 ? "New Folder with \(docs.count) Notes" : "New Folder with Note",
-                      systemImage: "folder.badge.plus")
-            }
-            MoveToMenu(items: docs.map { .document($0) }, roots: roots)
-            Divider()
-            Button(role: .destructive) {
-                for d in docs {
-                    selection.remove(d)
-                    context.delete(d)
-                }
-                try? context.save()
-            } label: {
-                Label(docs.count > 1 ? "Delete \(docs.count) Notes" : "Delete",
-                      systemImage: "trash")
-            }
+        Divider()
+        #endif
+        Button {
+            processor.distill(docs, force: true)
+        } label: {
+            Label("Regenerate Study Memory", systemImage: "brain.head.profile")
         }
+        Button {
+            onNewFolder(docs)
+        } label: {
+            Label(docs.count > 1 ? "New Folder with \(docs.count) Notes" : "New Folder with Note",
+                  systemImage: "folder.badge.plus")
+        }
+        MoveToMenu(items: docs.map { .document($0) }, roots: roots)
+        Divider()
+        Button(role: .destructive) {
+            delete(docs)
+        } label: {
+            Label(docs.count > 1 ? "Delete \(docs.count) Notes" : "Delete",
+                  systemImage: "trash")
+        }
+    }
+
+    private func delete(_ docs: [StudyDocument]) {
+        for d in docs {
+            selection.remove(d)
+            context.delete(d)
+        }
+        try? context.save()
     }
 }
 
@@ -259,7 +298,7 @@ struct FolderRow: View {
                     onNewFolder: onNewFolder, onDelete: onDelete, onOpen: onOpen
                 )
             }
-            ForEach(sort.sorted(folder.documents)) { doc in
+            ForEach(sort.sorted(folder.allDocuments)) { doc in
                 DocumentRow(doc: doc, roots: roots, selection: $selection,
                             drag: drag, onNewFolder: onNewFolder, onOpen: onOpen)
             }
@@ -273,8 +312,14 @@ struct FolderRow: View {
             Image(systemName: "folder.fill")
                 .foregroundStyle(Theme.accent)
             Text(folder.name).font(.body.weight(.medium)).lineLimit(1)
+            if folder.sourcePath.hasPrefix(DriveSource.pathPrefix) {
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .help("Mirrors a Google Drive folder")
+            }
             Spacer()
-            let count = folder.documents.count
+            let count = folder.recursiveDocumentCount
             if count > 0 {
                 Text("\(count)")
                     .font(.caption2)
@@ -284,6 +329,7 @@ struct FolderRow: View {
         .padding(.vertical, 2)
         .padding(.horizontal, 4)
         .background(targeted ? Theme.accent.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        #if os(macOS)
         .onDrag {
             drag.items = [.folder(folder)]
             return NSItemProvider(object: folder.name as NSString)
@@ -295,6 +341,7 @@ struct FolderRow: View {
             drag.items = []
             return true
         }
+        #endif
         .contextMenu {
             Button { onNewSubfolder(folder) } label: {
                 Label("New Subfolder", systemImage: "folder.badge.plus")

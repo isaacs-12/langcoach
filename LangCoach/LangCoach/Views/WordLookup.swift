@@ -1,6 +1,5 @@
-import SwiftUI
 import SwiftData
-import AppKit
+import SwiftUI
 
 /// The state of a single word's dictionary lookup.
 enum LookupState {
@@ -37,19 +36,22 @@ enum PracticeSource {
     }()
 }
 
-/// Renders Korean text as a run of individually tappable words. Double-clicking a
-/// word asks the coach for its dictionary form + meaning (context-aware) and shows
-/// the result in a popover anchored to that word. Hovering highlights the word so
-/// the interaction is discoverable.
+/// Renders Korean text as a run of individually tappable words. Tapping a word
+/// (double-click on macOS) shows its dictionary form + meaning in a popover
+/// anchored to that word.
+///
+/// Every definition is cached in the user's personal dictionary (`WordEntry`),
+/// so a word looked up once answers instantly afterwards — including offline.
 ///
 /// This replaces `.textSelection(.enabled)` on the Korean it renders — for a study
-/// app, tapping to look a word up is the more valuable gesture; a right-click
-/// "Copy" keeps copy available.
+/// app, tapping to look a word up is the more valuable gesture; the context
+/// menu keeps "Copy" available.
 struct TappableKoreanText: View {
     let text: String
     /// The practice screen this text lives on, so a saved word goes to the right
     /// dated deck. When nil, the "Add to flashcards" action is hidden.
     var source: PracticeSource? = nil
+
     @Environment(Coach.self) private var coach
     @Environment(\.modelContext) private var modelContext
 
@@ -64,21 +66,29 @@ struct TappableKoreanText: View {
         text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
     }
 
+    #if os(macOS)
+    private static let tapCount = 2
+    private static let hint = "Double-click a word to see its dictionary form and meaning"
+    #else
+    private static let tapCount = 1
+    private static let hint = "Tap a word to see its dictionary form and meaning"
+    #endif
+
     var body: some View {
         FlowLayout(spacing: 4) {
             ForEach(Array(tokens.enumerated()), id: \.offset) { index, token in
                 wordView(token, index)
             }
         }
-        .help("Double-click a word to see its dictionary form and meaning")
+        .help(Self.hint)
+        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
     private func wordView(_ token: String, _ index: Int) -> some View {
         let clean = Self.core(token)
-        let interactive = !clean.isEmpty
+        let interactive = !clean.isEmpty && Hangul.containsHangul(clean)
         let active = hoverIndex == index || openIndex == index
-
         Text(token)
             .padding(.horizontal, 2)
             .background(
@@ -90,13 +100,11 @@ struct TappableKoreanText: View {
                 guard interactive else { return }
                 if inside {
                     hoverIndex = index
-                    NSCursor.pointingHand.set()
-                } else {
-                    if hoverIndex == index { hoverIndex = nil }
-                    NSCursor.arrow.set()
+                } else if hoverIndex == index {
+                    hoverIndex = nil
                 }
             }
-            .onTapGesture(count: 2) {
+            .onTapGesture(count: Self.tapCount) {
                 guard interactive else { return }
                 openIndex = index
                 lookUp(clean, at: index)
@@ -112,10 +120,12 @@ struct TappableKoreanText: View {
                         savedIndices.insert(index)
                     }
                 )
+                .presentationCompactAdaptation(.popover)
             }
             .contextMenu {
-                Button("Copy") { copy(token) }
-                Button("Copy message") { copy(text) }
+                Button("Copy") { Clipboard.copy(token) }
+                Button("Copy message") { Clipboard.copy(text) }
+                Button("Speak") { Speaker.shared.speak(text) }
             }
     }
 
@@ -127,23 +137,41 @@ struct TappableKoreanText: View {
     }
 
     private func lookUp(_ word: String, at index: Int) {
-        // Cache: a word that already resolved doesn't need a second round-trip.
+        // Already resolved for this bubble.
         if case .loaded = lookups[index] { return }
+        // The personal dictionary answers instantly, and offline.
+        if let cached = cachedDefinition(for: word) {
+            lookups[index] = .loaded(cached)
+            return
+        }
+        guard coach.canUseAI else {
+            lookups[index] = .failed(
+                coach.readiness == .offline
+                    ? "You're offline, and this word isn't in your dictionary yet. Words you look up while online are saved for next time."
+                    : "Set up AI coaching in Settings to look words up.")
+            return
+        }
         lookups[index] = .loading
         let sentence = text
         Task {
             do {
                 let def = try await coach.defineWord(word, in: sentence)
-                await MainActor.run { lookups[index] = .loaded(def) }
+                modelContext.insert(WordEntry(def, word: word))
+                try? modelContext.save()
+                lookups[index] = .loaded(def)
             } catch {
-                await MainActor.run { lookups[index] = .failed(error.localizedDescription) }
+                lookups[index] = .failed(error.localizedDescription)
             }
         }
     }
 
-    private func copy(_ s: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(s, forType: .string)
+    private func cachedDefinition(for word: String) -> WordDefinition? {
+        var descriptor = FetchDescriptor<WordEntry>(
+            predicate: #Predicate { $0.word == word },
+            sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
+        )
+        descriptor.fetchLimit = 1
+        return (try? modelContext.fetch(descriptor))?.first?.definition
     }
 
     /// Saves a looked-up word as a flashcard in today's practice deck, creating
@@ -153,10 +181,8 @@ struct TappableKoreanText: View {
         guard let source else { return }
         let korean = def.dictionaryForm.isEmpty ? tappedWord : def.dictionaryForm
         guard !korean.isEmpty else { return }
-
         let deck = practiceDeck(for: source)
-        if deck.cards.contains(where: { $0.korean == korean }) { return }
-
+        if deck.allCards.contains(where: { $0.korean == korean }) { return }
         let card = Flashcard(
             korean: korean,
             english: def.meaning,
@@ -211,7 +237,7 @@ struct WordDefinitionPopover: View {
             }
         }
         .padding(16)
-        .frame(width: 264, alignment: .leading)
+        .frame(width: 270, alignment: .leading)
     }
 
     private var loadingView: some View {
@@ -239,36 +265,31 @@ struct WordDefinitionPopover: View {
                         .foregroundStyle(Theme.accent)
                 }
                 Spacer(minLength: 0)
+                SpeakButton(text: root)
             }
-
             if !def.reading.isEmpty {
                 Text(def.reading)
                     .font(.callout.italic())
                     .foregroundStyle(.secondary)
             }
-
             // Show the origin only when the tapped form differs from the root.
             if root != word {
                 (Text(Image(systemName: "arrow.turn.down.right")) + Text("  from ") + Text(word).fontWeight(.medium))
                     .font(.caption)
                     .foregroundStyle(.tertiary)
             }
-
             Divider()
-
             if !def.meaning.isEmpty {
                 Text(def.meaning)
                     .font(.body)
                     .fixedSize(horizontal: false, vertical: true)
             }
-
             if !def.note.isEmpty {
                 Text(def.note)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-
             if canSave, let onSave {
                 Divider()
                 Button {
@@ -296,7 +317,6 @@ struct WordDefinitionPopover: View {
             Text(message)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }

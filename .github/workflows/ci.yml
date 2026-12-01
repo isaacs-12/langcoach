@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [macOS]
+        platform: [macOS, iOS]
     steps:
       - uses: actions/checkout@v4
       - name: Xcode version
@@ -38,3 +38,31 @@ jobs:
           name: build-log-${{ matrix.platform }}
           path: build-*.log
           retention-days: 7
+
+  core:
+    name: Core unit tests
+    runs-on: ubuntu-latest
+    container: swift:6.1-noble
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: swift test
+        run: swift test
+
+  server:
+    name: Server (lint, types, tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv sync --frozen --extra gcp
+      - run: uv run ruff check
+      - run: uv run ruff format --check
+      - run: uv run mypy
+      - run: uv run pytest

@@ -28,7 +28,7 @@ struct VocabExtractionSheet: View {
             Divider()
             footer
         }
-        .frame(width: 560, height: 560)
+        .sheetFrame(width: 560, height: 560)
         .onAppear {
             newDeckName = document.title
             if phase == .idle { extract() }
@@ -88,16 +88,22 @@ struct VocabExtractionSheet: View {
                     let target = !allSelected
                     for i in items.indices { items[i].selected = target }
                 }
-                .buttonStyle(.link)
+                .buttonStyle(.borderless)
             }
             .padding(.horizontal).padding(.vertical, 8)
 
             List {
                 ForEach($items) { $item in
                     HStack(alignment: .top, spacing: 12) {
-                        Toggle("", isOn: $item.selected)
-                            .labelsHidden()
-                            .toggleStyle(.checkbox)
+                        Button {
+                            item.selected.toggle()
+                        } label: {
+                            Image(systemName: item.selected ? "checkmark.circle.fill" : "circle")
+                                .font(.title3)
+                                .foregroundStyle(item.selected ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.tertiary))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(item.selected ? "Selected" : "Not selected")
                         VStack(alignment: .leading, spacing: 2) {
                             HStack {
                                 Text(item.vocab.korean).font(.body.weight(.semibold))
@@ -121,36 +127,42 @@ struct VocabExtractionSheet: View {
     }
 
     private var footer: some View {
-        HStack {
+        VStack(spacing: 10) {
             if phase == .review && !items.isEmpty {
-                Picker("Save to", selection: $deckChoice) {
-                    Text("New deck").tag(DeckChoice.new)
-                    Text("Existing").tag(DeckChoice.existing)
-                        .disabled(decks.isEmpty)
-                }
-                .pickerStyle(.segmented)
-                .fixedSize()
-
-                if deckChoice == .new {
-                    TextField("Deck name", text: $newDeckName)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 180)
-                } else {
-                    Picker("", selection: $existingDeck) {
-                        Text("Choose…").tag(Optional<Deck>.none)
-                        ForEach(decks) { d in Text(d.name).tag(Optional(d)) }
+                HStack {
+                    Picker("Save to", selection: $deckChoice) {
+                        Text("New deck").tag(DeckChoice.new)
+                        if !decks.isEmpty {
+                            Text("Existing").tag(DeckChoice.existing)
+                        }
                     }
+                    .pickerStyle(.segmented)
                     .labelsHidden()
-                    .frame(maxWidth: 180)
+                    .fixedSize()
+                    if deckChoice == .new {
+                        TextField("Deck name", text: $newDeckName)
+                            .textFieldStyle(.roundedBorder)
+                    } else {
+                        Picker("Deck", selection: $existingDeck) {
+                            Text("Choose…").tag(Optional<Deck>.none)
+                            ForEach(decks) { d in Text(d.name).tag(Optional(d)) }
+                        }
+                        .labelsHidden()
+                        Spacer(minLength: 0)
+                    }
                 }
             }
-            Spacer()
-            Button("Cancel") { dismiss() }
-            Button("Save \(selectedCount) card\(selectedCount == 1 ? "" : "s")") {
-                save()
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Save \(selectedCount) card\(selectedCount == 1 ? "" : "s")") {
+                    save()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Theme.accent)
+                .disabled(!canSave)
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(!canSave)
         }
         .padding()
     }
@@ -175,15 +187,11 @@ struct VocabExtractionSheet: View {
         Task {
             do {
                 let result = try await coach.extractVocab(from: document.text)
-                await MainActor.run {
-                    items = result.map { SelectableVocab(vocab: $0, selected: true) }
-                    phase = .review
-                }
+                items = result.map { SelectableVocab(vocab: $0, selected: true) }
+                phase = .review
             } catch {
-                await MainActor.run {
-                    errorMessage = error.localizedDescription
-                    phase = .review
-                }
+                errorMessage = error.localizedDescription
+                phase = .review
             }
         }
     }
@@ -199,7 +207,8 @@ struct VocabExtractionSheet: View {
             guard let existingDeck else { return }
             deck = existingDeck
         }
-        for item in items where item.selected {
+        let alreadyThere = Set(deck.allCards.map(\.korean))
+        for item in items where item.selected && !alreadyThere.contains(item.vocab.korean) {
             let card = Flashcard(
                 korean: item.vocab.korean,
                 english: item.vocab.english,

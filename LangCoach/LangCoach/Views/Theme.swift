@@ -312,3 +312,136 @@ struct StatBadge: View {
         .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(tint.opacity(0.14), lineWidth: 1))
     }
 }
+
+// MARK: - Shared practice controls
+
+/// Speaks a Korean string with the on-device voice.
+struct SpeakButton: View {
+    var text: String
+    var size: Font = .body
+
+    var body: some View {
+        Button {
+            Speaker.shared.speak(text)
+        } label: {
+            Image(systemName: "speaker.wave.2.fill")
+                .font(size)
+                .foregroundStyle(Theme.accent)
+                .padding(6)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Hear it")
+        .accessibilityLabel("Hear it spoken")
+    }
+}
+
+/// A slim banner explaining why AI coaching is unavailable or degraded right
+/// now — and what still works — shown at the top of AI-backed screens.
+struct AIStatusBanner: View {
+    @Environment(Coach.self) private var coach
+    @Environment(AppNavigator.self) private var navigator
+
+    var body: some View {
+        switch coach.readiness {
+        case .ready:
+            EmptyView()
+        case .onDevice:
+            row(icon: "iphone.gen3", tint: Theme.accent,
+                text: coach.providerKind == .onDevice
+                    ? "Using on-device AI."
+                    : "Offline — using on-device AI. Replies are simpler than usual.",
+                action: nil)
+        case .offline:
+            row(icon: "wifi.slash", tint: Theme.warning,
+                text: "You're offline, so AI coaching is paused. Flashcards, drills and saved sentences still work.",
+                action: nil)
+        case .notConfigured:
+            row(icon: "sparkles", tint: Theme.warning,
+                text: "Set up AI coaching to chat and get graded feedback.",
+                action: ("Set up", { navigator.showingSettings = true }))
+        }
+    }
+
+    private func row(icon: String, tint: Color, text: String, action: (String, () -> Void)?) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon).foregroundStyle(tint)
+            Text(text).font(.footnote).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            if let action {
+                Button(action.0, action: action.1)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+        }
+        .padding(.horizontal).padding(.vertical, 9)
+        .frame(maxWidth: .infinity)
+        .background(tint.opacity(0.12))
+    }
+}
+
+/// A pill-shaped chip button. Filled with the accent when selected.
+struct ChipStyle: ButtonStyle {
+    var selected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.caption.weight(.medium))
+            .lineLimit(1)
+            .padding(.vertical, 6)
+            .padding(.horizontal, 12)
+            .background(
+                selected ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.primary.opacity(0.07)),
+                in: Capsule()
+            )
+            .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+            .opacity(configuration.isPressed ? 0.7 : 1)
+    }
+}
+
+/// A rounded text-field look shared by the practice screens.
+struct SoftFieldStyle: ViewModifier {
+    var corner: CGFloat = 11
+
+    func body(content: Content) -> some View {
+        content
+            .textFieldStyle(.plain)
+            .padding(.vertical, 10).padding(.horizontal, 13)
+            .background(.background.secondary, in: RoundedRectangle(cornerRadius: corner, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: corner, style: .continuous).strokeBorder(Color.primary.opacity(0.07)))
+    }
+}
+
+extension View {
+    func softField(corner: CGFloat = 11) -> some View { modifier(SoftFieldStyle(corner: corner)) }
+}
+
+/// The close button + title + trailing content bar used by full-screen sessions.
+struct SessionTopBar<Trailing: View>: View {
+    var title: String
+    var subtitle: String
+    @ViewBuilder var trailing: () -> Trailing
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .foregroundStyle(.secondary)
+                    .font(.title2)
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(.cancelAction)
+            .accessibilityLabel("Close")
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.headline).lineLimit(1)
+                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            trailing()
+        }
+        .padding()
+    }
+}

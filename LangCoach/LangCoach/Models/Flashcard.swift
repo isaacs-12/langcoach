@@ -4,30 +4,30 @@ import SwiftData
 /// A single vocab/phrase flashcard with SM-2 spaced-repetition scheduling state.
 @Model
 final class Flashcard {
-    var korean: String
-    var english: String
+    var korean: String = ""
+    var english: String = ""
     /// Optional romanization / pronunciation hint.
-    var reading: String
+    var reading: String = ""
     /// Optional example sentence (Korean) or usage note.
-    var example: String
-    var notes: String
-    var createdAt: Date
+    var example: String = ""
+    var notes: String = ""
+    var createdAt: Date = Date()
     /// Whether the user has starred this card for focused study.
     var isStarred: Bool = false
 
     // MARK: SM-2 scheduling state
-    var dueDate: Date
+    var dueDate: Date = Date()
     /// Inter-repetition interval in days.
-    var intervalDays: Double
+    var intervalDays: Double = 0
     /// Ease factor (SM-2), starts at 2.5.
-    var ease: Double
+    var ease: Double = 2.5
     /// Number of successful repetitions in a row.
-    var reps: Int
+    var reps: Int = 0
     /// Number of times the card has lapsed (been forgotten).
-    var lapses: Int
-    var lastReviewed: Date?
+    var lapses: Int = 0
+    var lastReviewed: Date? = nil
 
-    var deck: Deck?
+    var deck: Deck? = nil
 
     init(
         korean: String,
@@ -46,13 +46,38 @@ final class Flashcard {
         self.deck = deck
         self.createdAt = createdAt
         self.dueDate = createdAt
-        self.intervalDays = 0
-        self.ease = 2.5
-        self.reps = 0
-        self.lapses = 0
-        self.lastReviewed = nil
     }
 
-    var isNew: Bool { reps == 0 }
+    /// Never successfully reviewed and never lapsed — i.e. truly unseen. (A card
+    /// that was just forgotten also has `reps == 0`, but it isn't new.)
+    var isNew: Bool { reps == 0 && lastReviewed == nil }
     var isDue: Bool { dueDate <= .now }
+
+    // MARK: Scheduling
+
+    var srsState: SRSState {
+        get {
+            SRSState(dueDate: dueDate, intervalDays: intervalDays, ease: ease,
+                     reps: reps, lapses: lapses, lastReviewed: lastReviewed)
+        }
+        set {
+            dueDate = newValue.dueDate
+            intervalDays = newValue.intervalDays
+            ease = newValue.ease
+            reps = newValue.reps
+            lapses = newValue.lapses
+            lastReviewed = newValue.lastReviewed
+        }
+    }
+
+    /// Record a review, moving the card to its next due date.
+    func review(_ grade: ReviewGrade, now: Date = .now) {
+        srsState = SRS.next(grade, from: srsState, now: now)
+    }
+
+    /// A detached value copy for drill generation.
+    var drillCard: DrillCard {
+        DrillCard(id: "\(persistentModelID.hashValue)", korean: korean, english: english,
+                  reading: reading, example: example)
+    }
 }

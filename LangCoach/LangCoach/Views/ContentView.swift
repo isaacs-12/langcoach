@@ -1,9 +1,11 @@
-import SwiftUI
 import SwiftData
+import SwiftUI
 
 enum AppSection: String, CaseIterable, Identifiable {
+    case today
     case library
     case flashcards
+    case drills
     case conversation
     case translate
 
@@ -11,17 +13,30 @@ enum AppSection: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
+        case .today: return "Today"
         case .library: return "Library"
         case .flashcards: return "Flashcards"
+        case .drills: return "Drills"
         case .conversation: return "Conversation"
         case .translate: return "Translate"
         }
     }
 
+    /// Short label for the iOS tab bar.
+    var tabTitle: String {
+        switch self {
+        case .flashcards: return "Cards"
+        case .conversation: return "Chat"
+        default: return title
+        }
+    }
+
     var subtitle: String {
         switch self {
+        case .today: return "Your daily practice"
         case .library: return "Import & manage notes"
         case .flashcards: return "Study vocab with SRS"
+        case .drills: return "Quizzes & numbers, offline"
         case .conversation: return "Practice texting"
         case .translate: return "Test your translation"
         }
@@ -29,36 +44,107 @@ enum AppSection: String, CaseIterable, Identifiable {
 
     var icon: String {
         switch self {
+        case .today: return "sun.max.fill"
         case .library: return "books.vertical.fill"
         case .flashcards: return "rectangle.on.rectangle.angled.fill"
+        case .drills: return "bolt.fill"
         case .conversation: return "bubble.left.and.bubble.right.fill"
         case .translate: return "character.book.closed.fill"
         }
     }
+
+    /// The iOS tab bar comfortably fits five; Drills is reached from Today and
+    /// Flashcards there.
+    static let tabs: [AppSection] = [.today, .library, .flashcards, .conversation, .translate]
 }
 
 struct ContentView: View {
     @Environment(Coach.self) private var coach
-    @Environment(UpdateChecker.self) private var updater
-    @State private var selection: AppSection? = .library
-    @Environment(\.openSettings) private var openSettings
+    @Environment(AppNavigator.self) private var navigator
+    @Environment(SyncMonitor.self) private var syncMonitor
 
     var body: some View {
+        VStack(spacing: 0) {
+            if case .inMemory(let reason) = syncMonitor.mode {
+                Label(reason, systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.white)
+                    .padding(10)
+                    .frame(maxWidth: .infinity)
+                    .background(Theme.danger)
+            }
+            platformRoot
+        }
+    }
+
+    @ViewBuilder
+    static func detail(for section: AppSection) -> some View {
+        switch section {
+        case .today: TodayView()
+        case .library: LibraryView()
+        case .flashcards: FlashcardsView()
+        case .drills: DrillsHubView()
+        case .conversation: ConversationView()
+        case .translate: TranslateView()
+        }
+    }
+
+    #if os(iOS)
+    private var platformRoot: some View {
+        @Bindable var navigator = navigator
+        return TabView(selection: $navigator.section) {
+            ForEach(AppSection.tabs) { section in
+                NavigationStack {
+                    Self.detail(for: section)
+                }
+                .tabItem { Label(section.tabTitle, systemImage: section.icon) }
+                .tag(section)
+            }
+        }
+        .tint(Theme.accent)
+        .sheet(isPresented: $navigator.showingSettings) {
+            NavigationStack {
+                SettingsView()
+                    .navigationTitle("Settings")
+                    .inlineNavigationTitle()
+                    .sheetCloseButton()
+            }
+        }
+    }
+    #else
+    @Environment(UpdateChecker.self) private var updater
+    @Environment(\.openSettings) private var openSettings
+
+    private var platformRoot: some View {
         @Bindable var updater = updater
-        NavigationSplitView {
+        @Bindable var navigator = navigator
+        return NavigationSplitView {
             sidebar
         } detail: {
-            detail
+            NavigationStack {
+                Self.detail(for: navigator.section)
+            }
+            // A fresh stack per section, so a pushed note doesn't linger when
+            // switching sections.
+            .id(navigator.section)
         }
         .frame(minWidth: 900, minHeight: 600)
         .sheet(isPresented: $updater.showSheet) { UpdateSheetView() }
         .task { await updater.checkAtLaunch() }
+        .onChange(of: navigator.showingSettings) { _, show in
+            guard show else { return }
+            openSettings()
+            navigator.showingSettings = false
+        }
     }
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             brandHeader
-            List(selection: $selection) {
+            List(selection: Binding<AppSection?>(
+                get: { navigator.section },
+                set: { if let new = $0 { navigator.section = new } }
+            )) {
                 ForEach(AppSection.allCases) { section in
                     NavigationLink(value: section) {
                         Label {
@@ -77,7 +163,8 @@ struct ContentView: View {
                 }
             }
             .listStyle(.sidebar)
-
+            Divider()
+            syncFooter
             Divider()
             providerFooter
         }
@@ -105,19 +192,42 @@ struct ContentView: View {
         .padding(.bottom, 8)
     }
 
+    private var syncFooter: some View {
+        Button {
+            navigator.section = .library
+            navigator.showingSources = true
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: syncMonitor.symbol)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16)
+                Text(syncMonitor.summary)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Sync status — click for details")
+    }
+
     private var providerFooter: some View {
         Button {
             openSettings()
         } label: {
             HStack(spacing: 8) {
                 Circle()
-                    .fill(coach.hasKey ? Theme.success : Theme.warning)
+                    .fill(coach.canUseAI ? Theme.success : Theme.warning)
                     .frame(width: 8, height: 8)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(coach.providerKind.displayName)
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.primary)
-                    Text(coach.hasKey ? coach.model : "No API key — click to set up")
+                    Text(providerStatus)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -133,26 +243,13 @@ struct ContentView: View {
         .buttonStyle(.plain)
     }
 
-    @ViewBuilder
-    private var detail: some View {
-        switch selection {
-        case .library: LibraryView()
-        case .flashcards: FlashcardsView()
-        case .conversation: ConversationView()
-        case .translate: TranslateView()
-        case nil:
-            CalloutView(
-                systemImage: "sidebar.left",
-                title: "Welcome to Lang Coach",
-                message: "Pick a section from the sidebar to get started."
-            )
+    private var providerStatus: String {
+        switch coach.readiness {
+        case .ready: return coach.providerKind.usesAPIKey ? coach.model : "Connected"
+        case .onDevice: return "On-device model"
+        case .offline: return "Offline"
+        case .notConfigured: return "Not set up — click to configure"
         }
     }
-}
-
-#Preview {
-    ContentView()
-        .environment(Coach())
-        .environment(UpdateChecker())
-        .modelContainer(for: [StudyDocument.self, Deck.self, Flashcard.self], inMemory: true)
+    #endif
 }

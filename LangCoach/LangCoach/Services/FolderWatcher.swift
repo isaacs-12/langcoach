@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import CoreServices
 
@@ -66,3 +67,4 @@ final class FolderWatcher {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: item)
     }
 }
+#endif

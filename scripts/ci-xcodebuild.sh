@@ -25,8 +25,8 @@ STATUS=$?
 set -e
 
 # Unique compiler / linker / project diagnostics, repo-relative.
-ERRORS="$(grep -E '(: error: |^error: |^xcodebuild: error|ld: |Undefined symbol)' "$LOG" \
-  | sed "s#$PWD/##g" | awk '!seen[$0]++' | head -150 || true)"
+ERRORS="$(grep -E '(: error: |^error: |^xcodebuild: error|^ld: |Undefined symbol)' "$LOG" \
+  | sed "s#$PWD/##g" | awk '!seen[$0]++' | head -220 || true)"
 WARNINGS="$(grep -E ': warning: ' "$LOG" | sed "s#$PWD/##g" | awk '!seen[$0]++' | head -60 || true)"
 
 if [ "$STATUS" -eq 0 ]; then

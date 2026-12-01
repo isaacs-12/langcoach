@@ -1,54 +1,30 @@
-import SwiftUI
 import SwiftData
+import SwiftUI
 
-/// A dedicated review window for a single lesson, opened from the Library with
-/// `openWindow(id: "lesson-review", value: <persistentModelID>)`. It offers two
-/// self-study modes — conversation and translation — both LOCKED to this lesson so
-/// practice drills exactly what the lesson taught: the coach steers the chat toward
-/// the lesson's grammar, and translation sentences are built from its vocabulary.
+/// Focused review of a single lesson. It offers two self-study modes —
+/// conversation and translation — both LOCKED to this lesson so practice drills
+/// exactly what the lesson taught: the coach steers the chat toward the
+/// lesson's grammar, and translation sentences are built from its vocabulary.
 ///
-/// Like the note reader, the lesson is resolved by its `PersistentIdentifier` so
-/// re-opening the same lesson reuses its window instead of piling up duplicates.
-/// The two modes are mutually exclusive views (switching resets the active one),
-/// which keeps each mode's toolbar contributions from colliding in the window bar.
+/// On macOS it lives in its own window (`TargetedReviewWindow`); on iOS it is
+/// pushed from the note. The two modes are mutually exclusive views (switching
+/// resets the active one), which keeps each mode's toolbar contributions from
+/// colliding.
 struct TargetedReviewView: View {
-    let documentID: PersistentIdentifier
+    let doc: StudyDocument
 
-    @Environment(\.modelContext) private var context
     @State private var mode: Mode = .conversation
 
     enum Mode: String, CaseIterable, Identifiable {
         case conversation, translation
+
         var id: String { rawValue }
         var label: String { self == .conversation ? "Conversation" : "Translation" }
-        var icon: String {
-            self == .conversation ? "bubble.left.and.bubble.right.fill" : "character.book.closed.fill"
-        }
-    }
-
-    private var doc: StudyDocument? {
-        context.model(for: documentID) as? StudyDocument
     }
 
     var body: some View {
-        Group {
-            if let doc {
-                content(doc)
-            } else {
-                CalloutView(
-                    systemImage: "doc.questionmark",
-                    title: "Lesson unavailable",
-                    message: "This note may have been deleted from your library."
-                )
-            }
-        }
-        .frame(minWidth: 640, minHeight: 560)
-    }
-
-    @ViewBuilder
-    private func content(_ doc: StudyDocument) -> some View {
         VStack(spacing: 0) {
-            header(doc)
+            header
             Divider()
             switch mode {
             case .conversation:
@@ -59,9 +35,10 @@ struct TargetedReviewView: View {
                     .id("translation")
             }
         }
+        .inlineNavigationTitle()
     }
 
-    private func header(_ doc: StudyDocument) -> some View {
+    private var header: some View {
         HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Reviewing")
@@ -74,7 +51,7 @@ struct TargetedReviewView: View {
             Spacer(minLength: 12)
             Picker("Mode", selection: $mode) {
                 ForEach(Mode.allCases) { m in
-                    Label(m.label, systemImage: m.icon).tag(m)
+                    Text(m.label).tag(m)
                 }
             }
             .pickerStyle(.segmented)
@@ -86,3 +63,31 @@ struct TargetedReviewView: View {
         .background(.bar)
     }
 }
+
+#if os(macOS)
+/// Window wrapper: resolves the lesson by its `PersistentIdentifier` (the value
+/// the `lesson-review` `WindowGroup` is keyed on) so re-opening the same lesson
+/// reuses its window instead of piling up duplicates.
+struct TargetedReviewWindow: View {
+    let documentID: PersistentIdentifier
+
+    @Environment(\.modelContext) private var context
+
+    var body: some View {
+        Group {
+            if let doc = context.model(for: documentID) as? StudyDocument {
+                NavigationStack {
+                    TargetedReviewView(doc: doc)
+                }
+            } else {
+                CalloutView(
+                    systemImage: "doc.questionmark",
+                    title: "Lesson unavailable",
+                    message: "This note may have been deleted from your library."
+                )
+            }
+        }
+        .frame(minWidth: 640, minHeight: 560)
+    }
+}
+#endif

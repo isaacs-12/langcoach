@@ -6,16 +6,21 @@ import Foundation
 /// ## One-time setup (Google Cloud Console)
 /// 1. Create / pick a project at <https://console.cloud.google.com>.
 /// 2. APIs & Services ▸ **Enable** the *Google Drive API*.
-/// 3. OAuth consent screen ▸ External ▸ add your Google account under *Test
-///    users* (so the unverified-app warning doesn't block you).
-/// 4. Credentials ▸ Create credentials ▸ **OAuth client ID** ▸ Application type
+/// 3. Credentials ▸ Create credentials ▸ **OAuth client ID** ▸ Application type
 ///    **iOS** ▸ Bundle ID `com.byisaacs.LangCoach`.
-/// 5. Copy the generated client ID (it ends in `.apps.googleusercontent.com`)
+/// 4. Copy the generated client ID (it ends in `.apps.googleusercontent.com`)
 ///    into ``clientID`` below.
+/// 5. OAuth consent screen ▸ Audience ▸ **Publish app** ("In production").
+///
+/// Step 5 matters: while the consent screen's publishing status is **Testing**,
+/// Google expires every refresh token after **7 days**, which shows up as
+/// "Google keeps signing me out". Publishing (even unverified, which is fine
+/// for up to 100 users — they see an "unverified app" notice once) makes the
+/// sign-in last. See docs/SETUP.md.
 ///
 /// The iOS client type uses **PKCE** with no client secret, so nothing secret is
-/// embedded in the app — the same client ID and flow work unchanged when this
-/// code is reused in an iOS target.
+/// embedded in the app, and the same client ID works on both macOS and iOS
+/// (it is tied to the bundle ID, which the two platforms share).
 enum GoogleAuthConfig {
 
     /// Paste your iOS OAuth client ID here, e.g.

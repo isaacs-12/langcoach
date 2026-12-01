@@ -126,19 +126,3 @@ struct TypingIndicator: View {
         .onAppear { animating = true }
     }
 }
-
-struct APIKeyMissingBanner: View {
-    @Environment(\.openSettings) private var openSettings
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
-            Text("Add an AI API key to enable coaching.").font(.callout)
-            Spacer()
-            Button("Open Settings") { openSettings() }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-        }
-        .padding(.horizontal).padding(.vertical, 10)
-        .background(Theme.warning.opacity(0.12))
-    }
-}

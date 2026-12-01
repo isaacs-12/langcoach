@@ -1,27 +1,21 @@
-import SwiftUI
 import SwiftData
+import SwiftUI
 
 // MARK: - Session configuration
 
 /// Which subset of cards to study.
 enum StudyFilter: String, CaseIterable, Identifiable {
+    case due
     case all
     case starred
-    case due
 
     var id: String { rawValue }
+
     var label: String {
         switch self {
-        case .all: return "All cards"
+        case .all: return "All"
         case .starred: return "Starred"
-        case .due: return "Due now"
-        }
-    }
-    var systemImage: String {
-        switch self {
-        case .all: return "rectangle.stack"
-        case .starred: return "star.fill"
-        case .due: return "clock"
+        case .due: return "Due"
         }
     }
 }
@@ -33,19 +27,15 @@ enum StudyOrder: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
     var label: String { self == .inOrder ? "In order" : "Shuffle" }
-    var systemImage: String { self == .inOrder ? "list.number" : "shuffle" }
 }
 
 /// Builds the ordered queue for a session from a pool of cards.
 func resolveStudyCards(_ pool: [Flashcard], filter: StudyFilter, order: StudyOrder) -> [Flashcard] {
     var result: [Flashcard]
     switch filter {
-    case .all:
-        result = pool
-    case .starred:
-        result = pool.filter(\.isStarred)
-    case .due:
-        result = pool.filter(\.isDue)
+    case .all: result = pool
+    case .starred: result = pool.filter(\.isStarred)
+    case .due: result = pool.filter(\.isDue)
     }
     switch order {
     case .inOrder:
@@ -61,68 +51,100 @@ func resolveStudyCards(_ pool: [Flashcard], filter: StudyFilter, order: StudyOrd
     return result
 }
 
-/// A resolved request to study a specific set of cards. Identifiable so it can drive a `.sheet`.
+/// A resolved request to study a specific set of cards. Identifiable so it can drive a cover.
 struct StudyRequest: Identifiable {
     let id = UUID()
     let title: String
     let cards: [Flashcard]
 }
 
-// MARK: - Setup popover
+/// A request to run a quiz drill.
+struct DrillRequest: Identifiable {
+    let id = UUID()
+    let title: String
+    /// Cards to quiz, in priority order.
+    let cards: [Flashcard]
+    /// Cards wrong answers are drawn from.
+    let pool: [Flashcard]
+    var kinds: [DrillKind] = [.meaningChoice, .koreanChoice, .listening, .typing]
+    var count: Int = 12
+}
 
-/// Lets the user pick a filter and order for a pool of cards, then start a session.
+// MARK: - Setup
+
+/// Lets the user pick what to study from a pool of cards and how, then start
+/// either a spaced-repetition review or a quiz drill.
 struct StudySetupView: View {
     let title: String
     let pool: [Flashcard]
-    var onStart: (StudyRequest) -> Void
+    /// Every card the user has — the source of wrong answers for drills.
+    let distractorPool: [Flashcard]
+    var onStudy: (StudyRequest) -> Void
+    var onDrill: (DrillRequest) -> Void
 
-    @State private var filter: StudyFilter = .all
+    @State private var filter: StudyFilter
     @State private var order: StudyOrder = .inOrder
+
+    init(title: String, pool: [Flashcard], distractorPool: [Flashcard],
+         onStudy: @escaping (StudyRequest) -> Void, onDrill: @escaping (DrillRequest) -> Void) {
+        self.title = title
+        self.pool = pool
+        self.distractorPool = distractorPool
+        self.onStudy = onStudy
+        self.onDrill = onDrill
+        // Default to what's due when there is something due.
+        _filter = State(initialValue: pool.contains(where: \.isDue) ? .due : .all)
+    }
 
     private var resolved: [Flashcard] { resolveStudyCards(pool, filter: filter, order: order) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             Text("Study \(title)").font(.system(.headline, design: .rounded))
-
-            Picker("Cards", selection: $filter) {
-                ForEach(StudyFilter.allCases) { f in
-                    Label(f.label, systemImage: f.systemImage).tag(f)
-                }
+            VStack(alignment: .leading, spacing: 6) {
+                FieldLabel(text: "Cards")
+                PillPicker(items: StudyFilter.allCases, selection: $filter) { $0.label }
             }
-            .pickerStyle(.radioGroup)
-
-            Picker("Order", selection: $order) {
-                ForEach(StudyOrder.allCases) { o in
-                    Label(o.label, systemImage: o.systemImage).tag(o)
-                }
+            VStack(alignment: .leading, spacing: 6) {
+                FieldLabel(text: "Order")
+                PillPicker(items: StudyOrder.allCases, selection: $order) { $0.label }
             }
-            .pickerStyle(.radioGroup)
-
-            HStack {
-                Text("\(resolved.count) card\(resolved.count == 1 ? "" : "s")")
-                    .font(.caption).foregroundStyle(.secondary)
-                Spacer()
+            Text("\(resolved.count) card\(resolved.count == 1 ? "" : "s")")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: 10) {
                 Button {
-                    onStart(StudyRequest(title: title, cards: resolved))
+                    onDrill(DrillRequest(title: title, cards: resolved, pool: distractorPool,
+                                         count: min(15, resolved.count)))
                 } label: {
-                    Label("Start", systemImage: "play.fill")
+                    Label("Quiz", systemImage: "bolt.fill").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                Button {
+                    onStudy(StudyRequest(title: title, cards: resolved))
+                } label: {
+                    Label("Flashcards", systemImage: "play.fill").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(resolved.isEmpty)
+                .controlSize(.large)
+                .tint(Theme.accent)
             }
+            .disabled(resolved.isEmpty)
         }
-        .padding()
-        .frame(width: 260)
+        .padding(20)
+        .frame(minWidth: 300)
+        .presentationDetents([.height(330)])
     }
 }
 
 // MARK: - Session
 
 /// A focused spaced-repetition review session over a pre-resolved set of cards.
+/// Works entirely offline.
 struct StudySessionView: View {
     let title: String
     let cards: [Flashcard]
+
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
 
@@ -131,11 +153,32 @@ struct StudySessionView: View {
     @State private var revealed = false
     @State private var reviewedCount = 0
     @State private var startCount = 0
-    @State private var flipFront = true   // true = show Korean first
+    @AppStorage("study.koreanFirst") private var koreanFirst = true
+    @AppStorage("study.autoSpeak") private var autoSpeak = false
 
     var body: some View {
         VStack(spacing: 0) {
-            topBar
+            SessionTopBar(title: title,
+                          subtitle: "\(reviewedCount) reviewed · \(max(0, queue.count - index)) left") {
+                if let card = currentCard {
+                    Button {
+                        card.isStarred.toggle()
+                        try? context.save()
+                    } label: {
+                        Image(systemName: card.isStarred ? "star.fill" : "star")
+                            .foregroundStyle(card.isStarred ? Theme.warning : .secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(card.isStarred ? "Unstar this card" : "Star this card")
+                }
+                Menu {
+                    Toggle("Korean first", isOn: $koreanFirst)
+                    Toggle("Speak Korean automatically", isOn: $autoSpeak)
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                }
+                .plainMenu()
+            }
             Divider()
             if let card = currentCard {
                 cardArea(card)
@@ -143,7 +186,8 @@ struct StudySessionView: View {
                 finishedView
             }
         }
-        .frame(width: 620, height: 520)
+        .sheetFrame(width: 620, height: 540)
+        .background(PracticeBackground())
         .onAppear(perform: startSession)
     }
 
@@ -152,79 +196,44 @@ struct StudySessionView: View {
         return queue[index]
     }
 
-    private var topBar: some View {
-        HStack {
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(.secondary)
-                    .font(.title3)
-            }
-            .buttonStyle(.plain)
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.headline)
-                Text("\(reviewedCount) reviewed · \(max(0, queue.count - index)) left")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-            if let card = currentCard {
-                Button {
-                    card.isStarred.toggle()
-                    try? context.save()
-                } label: {
-                    Image(systemName: card.isStarred ? "star.fill" : "star")
-                        .foregroundStyle(card.isStarred ? Theme.warning : .secondary)
-                }
-                .buttonStyle(.plain)
-                .help(card.isStarred ? "Unstar this card" : "Star this card")
-            }
-            Toggle(isOn: $flipFront) {
-                Text(flipFront ? "KO → EN" : "EN → KO").font(.caption)
-            }
-            .toggleStyle(.button)
-            .controlSize(.small)
-        }
-        .padding()
-    }
-
     private func cardArea(_ card: Flashcard) -> some View {
         VStack(spacing: 0) {
-            ProgressView(value: Double(reviewedCount), total: Double(max(1, startCount)))
+            ProgressView(value: Double(min(reviewedCount, startCount)), total: Double(max(1, startCount)))
                 .tint(Theme.accent)
                 .padding(.horizontal).padding(.top, 8)
-
-            Spacer()
+            Spacer(minLength: 12)
             cardFace(card)
-            Spacer()
-
+                .contentShape(Rectangle())
+                .onTapGesture { if !revealed { reveal(card) } }
+            Spacer(minLength: 12)
             if revealed {
                 gradeButtons(card)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             } else {
-                Button("Show answer") {
-                    withAnimation(.easeOut(duration: 0.15)) { revealed = true }
-                }
-                .buttonStyle(.primary)
-                .keyboardShortcut(.space, modifiers: [])
-                .padding()
+                Button("Show answer") { reveal(card) }
+                    .buttonStyle(.primary)
+                    .keyboardShortcut(.space, modifiers: [])
+                    .padding()
             }
+        }
+        .onAppear { speakFrontIfNeeded(card) }
+        .onChange(of: index) { _, _ in
+            if let next = currentCard { speakFrontIfNeeded(next) }
         }
     }
 
     private func cardFace(_ card: Flashcard) -> some View {
-        let front = flipFront ? card.korean : card.english
-        let back = flipFront ? card.english : card.korean
+        let front = koreanFirst ? card.korean : card.english
+        let back = koreanFirst ? card.english : card.korean
+        let koreanVisible = koreanFirst || revealed
         return VStack(spacing: 18) {
             Text(front)
-                .font(.system(size: 38, weight: .semibold, design: .rounded))
+                .font(.system(size: 36, weight: .semibold, design: .rounded))
                 .multilineTextAlignment(.center)
-
-            if flipFront && !card.reading.isEmpty && revealed {
+                .minimumScaleFactor(0.5)
+            if koreanFirst && !card.reading.isEmpty && revealed {
                 Text(card.reading).font(.title3).foregroundStyle(.secondary)
             }
-
             if revealed {
                 Divider().frame(width: 120)
                 Text(back)
@@ -240,24 +249,28 @@ struct StudySessionView: View {
                 }
                 if !card.notes.isEmpty {
                     Text(card.notes).font(.caption).foregroundStyle(.tertiary)
+                        .multilineTextAlignment(.center)
                 }
             }
+            if koreanVisible {
+                SpeakButton(text: card.korean, size: .title3)
+            }
         }
-        .padding(40)
+        .padding(.vertical, 28)
         .frame(maxWidth: .infinity)
-        .cardSurface(padding: 30)
-        .padding(.horizontal, 30)
+        .cardSurface(padding: 24)
+        .padding(.horizontal, 20)
     }
 
     private func gradeButtons(_ card: Flashcard) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             ForEach(ReviewGrade.allCases) { grade in
                 Button {
                     record(grade, card)
                 } label: {
                     VStack(spacing: 3) {
                         Text(grade.label).font(.subheadline.weight(.semibold))
-                        Text(SRS.previewInterval(grade, for: card))
+                        Text(SRS.intervalLabel(grade, from: card.srsState))
                             .font(.caption2).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity)
@@ -285,12 +298,16 @@ struct StudySessionView: View {
             Image(systemName: "checkmark.seal.fill")
                 .font(.system(size: 54))
                 .foregroundStyle(Theme.success)
-            Text("Session complete!").font(.system(.title2, design: .rounded).weight(.bold))
-            Text("You reviewed \(reviewedCount) card\(reviewedCount == 1 ? "" : "s").")
+            Text(startCount == 0 ? "Nothing to review" : "Session complete!")
+                .font(.system(.title2, design: .rounded).weight(.bold))
+            Text(startCount == 0
+                 ? "There are no cards in this selection right now."
+                 : "You reviewed \(reviewedCount) card\(reviewedCount == 1 ? "" : "s").")
                 .foregroundStyle(.secondary)
             Button("Done") { dismiss() }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
+                .keyboardShortcut(.defaultAction)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -298,21 +315,33 @@ struct StudySessionView: View {
     // MARK: - Logic
 
     private func startSession() {
+        guard queue.isEmpty, reviewedCount == 0 else { return }
         queue = cards
         startCount = cards.count
         index = 0
         revealed = false
-        reviewedCount = 0
+    }
+
+    private func reveal(_ card: Flashcard) {
+        withAnimation(.easeOut(duration: 0.15)) { revealed = true }
+        // English-first: the Korean only becomes visible now.
+        if autoSpeak, !koreanFirst { Speaker.shared.speak(card.korean) }
+    }
+
+    private func speakFrontIfNeeded(_ card: Flashcard) {
+        if autoSpeak, koreanFirst { Speaker.shared.speak(card.korean) }
     }
 
     private func record(_ grade: ReviewGrade, _ card: Flashcard) {
-        SRS.apply(grade, to: card)
-        try? context.save()
+        card.review(grade)
+        StudyActivity.record(.cardReview, in: context)
         reviewedCount += 1
-
-        // Re-show lapsed cards later in the same session.
         if grade == .again {
+            // Re-show lapsed cards later in the same session.
             queue.append(card)
+            Haptics.failure()
+        } else {
+            Haptics.tap()
         }
         withAnimation(.easeInOut(duration: 0.15)) {
             index += 1

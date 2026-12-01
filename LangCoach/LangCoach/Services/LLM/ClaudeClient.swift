@@ -18,7 +18,7 @@ struct ClaudeClient: LLMClient {
 
         var body: [String: Any] = [
             "model": model,
-            "max_tokens": 1500,
+            "max_tokens": 4096,
             "messages": apiMessages,
         ]
         if !system.isEmpty { body["system"] = system }
@@ -31,7 +31,7 @@ struct ClaudeClient: LLMClient {
         request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await HTTPHelper.session.data(for: request)
         try HTTPHelper.validate(response, data: data)
 
         guard

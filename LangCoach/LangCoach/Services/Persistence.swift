@@ -1,0 +1,186 @@
+import CloudKit
+import CoreData
+import Foundation
+import Observation
+import SwiftData
+
+/// Builds the app's one `ModelContainer` and reports how it is being stored.
+///
+/// **Sync model.** When the build carries the iCloud entitlement, the store is
+/// mirrored to the user's private CloudKit database (`cloudKitDatabase:
+/// .automatic` picks the container from the entitlements), so notes, cards,
+/// review progress, chats and the offline sentence bank follow the user across
+/// Mac and iPhone with no account of ours and no server. Unsigned developer
+/// builds have no entitlement and transparently stay local-only.
+enum Persistence {
+    /// UserDefaults key for the user's "Sync with iCloud" switch (default on).
+    static let iCloudEnabledKey = "sync.iCloudEnabled"
+
+    enum Mode: Equatable {
+        case iCloud
+        /// Local store; `reason` explains why it isn't syncing.
+        case localOnly(reason: String)
+        /// Last-resort store when the on-disk one can't be opened at all.
+        case inMemory(reason: String)
+    }
+
+    static var schema: Schema {
+        Schema([
+            StudyDocument.self, NoteFolder.self, Deck.self, Flashcard.self,
+            PracticeSentence.self, ChatSession.self, WordEntry.self, StudyDay.self,
+        ])
+    }
+
+    static var iCloudEnabledByUser: Bool {
+        UserDefaults.standard.object(forKey: iCloudEnabledKey) as? Bool ?? true
+    }
+
+    static func makeContainer() -> (container: ModelContainer, mode: Mode) {
+        let schema = schema
+        let wantsCloud = iCloudEnabledByUser && hasCloudEntitlement
+        if wantsCloud {
+            do {
+                let config = ModelConfiguration(schema: schema, cloudKitDatabase: .automatic)
+                return (try ModelContainer(for: schema, configurations: [config]), .iCloud)
+            } catch {
+                // Fall through to a local store rather than refusing to launch.
+                return localContainer(schema, reason: "iCloud sync couldn't start: \(error.localizedDescription)")
+            }
+        }
+        let reason = !hasCloudEntitlement
+            ? "This build isn't signed for iCloud."
+            : "iCloud sync is turned off in Settings."
+        return localContainer(schema, reason: reason)
+    }
+
+    private static func localContainer(_ schema: Schema, reason: String) -> (ModelContainer, Mode) {
+        do {
+            let config = ModelConfiguration(schema: schema, cloudKitDatabase: .none)
+            return (try ModelContainer(for: schema, configurations: [config]), .localOnly(reason: reason))
+        } catch {
+            // The on-disk store is unreadable (e.g. a failed migration). Launching
+            // with a temporary store keeps the app usable and the data file intact
+            // for recovery, instead of crash-looping.
+            let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+            let container = try! ModelContainer(for: schema, configurations: [config])
+            return (container, .inMemory(reason: "Your library couldn't be opened (\(error.localizedDescription)). Nothing you do this session will be saved."))
+        }
+    }
+
+    /// Whether this build was signed with the iCloud (CloudKit) capability.
+    static var hasCloudEntitlement: Bool {
+        #if os(macOS)
+        guard let task = SecTaskCreateFromSelf(nil) else { return false }
+        let value = SecTaskCopyValueForEntitlement(task, "com.apple.developer.icloud-services" as CFString, nil)
+        return (value as? [String])?.contains("CloudKit") ?? false
+        #else
+        // iOS apps can't inspect their own entitlements. Device and TestFlight
+        // builds are always signed with the project's capabilities; without the
+        // entitlement `.automatic` simply resolves to a local store.
+        return true
+        #endif
+    }
+}
+
+/// Live status of iCloud sync, for display. SwiftData's CloudKit mirroring is
+/// `NSPersistentCloudKitContainer` underneath, which announces every setup /
+/// import / export pass through a notification — this turns those into a
+/// "Synced 2 minutes ago" / "Syncing…" / error line.
+@MainActor
+@Observable
+final class SyncMonitor {
+    enum Phase: Equatable {
+        case off(String)
+        case waiting
+        case syncing
+        case synced
+        case failed(String)
+    }
+
+    private(set) var phase: Phase
+    private(set) var lastSynced: Date?
+    let mode: Persistence.Mode
+
+    private var inFlight: Set<UUID> = []
+    private var observer: NSObjectProtocol?
+
+    init(mode: Persistence.Mode) {
+        self.mode = mode
+        switch mode {
+        case .iCloud:
+            phase = .waiting
+        case .localOnly(let reason), .inMemory(let reason):
+            phase = .off(reason)
+        }
+        guard mode == .iCloud else { return }
+        observer = NotificationCenter.default.addObserver(
+            forName: NSPersistentCloudKitContainer.eventChangedNotification,
+            object: nil, queue: .main
+        ) { [weak self] notification in
+            guard let event = notification.userInfo?[NSPersistentCloudKitContainer.eventNotificationUserInfoKey]
+                    as? NSPersistentCloudKitContainer.Event else { return }
+            let id = event.identifier
+            let finished = event.endDate != nil
+            let succeeded = event.succeeded
+            let message = event.error.map(Self.describe)
+            MainActor.assumeIsolated {
+                self?.handle(id: id, finished: finished, succeeded: succeeded, error: message)
+            }
+        }
+    }
+
+    private func handle(id: UUID, finished: Bool, succeeded: Bool, error: String?) {
+        guard finished else {
+            inFlight.insert(id)
+            phase = .syncing
+            return
+        }
+        inFlight.remove(id)
+        if succeeded {
+            lastSynced = .now
+            if inFlight.isEmpty { phase = .synced }
+        } else if let error {
+            phase = .failed(error)
+        }
+    }
+
+    var isSyncing: Bool { mode == .iCloud }
+
+    /// One line for status rows.
+    var summary: String {
+        switch phase {
+        case .off(let reason): return reason
+        case .waiting: return "Waiting for iCloud…"
+        case .syncing: return "Syncing with iCloud…"
+        case .synced:
+            guard let lastSynced else { return "Up to date" }
+            return "Synced \(lastSynced.formatted(.relative(presentation: .named)))"
+        case .failed(let message): return message
+        }
+    }
+
+    var symbol: String {
+        switch phase {
+        case .off: return "icloud.slash"
+        case .waiting, .syncing: return "arrow.triangle.2.circlepath.icloud"
+        case .synced: return "checkmark.icloud"
+        case .failed: return "exclamationmark.icloud"
+        }
+    }
+
+    nonisolated private static func describe(_ error: Error) -> String {
+        if let ck = error as? CKError {
+            switch ck.code {
+            case .notAuthenticated:
+                return "Sign in to iCloud in system Settings to sync between devices."
+            case .quotaExceeded:
+                return "Your iCloud storage is full, so changes can't sync."
+            case .networkUnavailable, .networkFailure:
+                return "Offline — changes will sync when you're back online."
+            default:
+                break
+            }
+        }
+        return "iCloud sync problem: \(error.localizedDescription)"
+    }
+}
