@@ -18,7 +18,7 @@ RELEASE_APP  := $(DERIVED)/Build/Products/Release/$(APP)
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build run start restart release release-unsigned open-release stop clean reset
+.PHONY: help build build-ios test test-server run start restart release release-unsigned open-release stop clean reset
 
 
 
@@ -28,6 +28,16 @@ help: ## Show this help
 
 build: ## Build Debug (unsigned)
 	$(XCB) -configuration Debug build $(UNSIGNED)
+
+build-ios: ## Build for the iOS Simulator (unsigned) — a compile check for the iPhone app
+	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -derivedDataPath $(DERIVED) \
+	  -destination 'generic/platform=iOS Simulator' -configuration Debug build $(UNSIGNED)
+
+test: ## Run the core unit tests (pure Swift; no Xcode project needed)
+	swift test
+
+test-server: ## Lint, type-check and test the AI proxy in server/
+	cd server && uv sync --extra gcp && uv run ruff check && uv run mypy && uv run pytest
 
 run: build ## Build then launch the app
 	open $(DEBUG_APP)

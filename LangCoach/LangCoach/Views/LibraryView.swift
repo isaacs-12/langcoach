@@ -166,32 +166,40 @@ struct LibraryView: View {
 
     // MARK: - Layout
 
-    #if os(macOS)
+    /// Notes beside the open note when there's room; a list that pushes
+    /// into the note when there isn't.
     private var content: some View {
-        HSplitView {
-            VStack(spacing: 0) {
-                SyncStatusStrip()
-                docList
+        WidthReader { wide in
+            if wide {
+                ColumnSplit {
+                    VStack(spacing: 0) {
+                        SyncStatusStrip()
+                        refreshableList
+                    }
+                } detail: {
+                    docDetail
+                }
+            } else {
+                VStack(spacing: 0) {
+                    SyncStatusStrip()
+                    refreshableList
+                }
             }
-            .frame(minWidth: 240, idealWidth: 290, maxWidth: 380)
-            docDetail
-                .frame(minWidth: 360, maxWidth: .infinity)
         }
+        .navigationDestination(for: StudyDocument.self) { doc in
+            NoteDetailView(doc: doc)
+        }
+        #if os(macOS)
         .dropDestination(for: URL.self) { urls, _ in
             importFiles(urls)
             return !urls.isEmpty
         }
+        #endif
     }
-    #else
-    private var content: some View {
-        docList
-            .safeAreaInset(edge: .top, spacing: 0) { SyncStatusStrip() }
-            .refreshable { await driveSync.sync() }
-            .navigationDestination(for: StudyDocument.self) { doc in
-                NoteDetailView(doc: doc)
-            }
+
+    private var refreshableList: some View {
+        docList.refreshable { await driveSync.sync() }
     }
-    #endif
 
     private var docList: some View {
         List(selection: $selection) {
@@ -253,6 +261,8 @@ struct LibraryView: View {
         }
     }
 
+    #endif
+
     /// The note shown in the detail pane: the single selected note, or the
     /// newest note when nothing is selected. Nil while several notes are selected.
     private var detailDoc: StudyDocument? {
@@ -280,7 +290,6 @@ struct LibraryView: View {
             )
         }
     }
-    #endif
 
     // MARK: - Menus
 

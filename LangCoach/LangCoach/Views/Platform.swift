@@ -200,7 +200,7 @@ private struct SettingsToolbarButton: ViewModifier {
     func body(content: Content) -> some View {
         #if os(iOS)
         content.toolbar {
-            ToolbarItem(placement: .topBarLeading) {
+            ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     navigator.showingSettings = true
                 } label: {
@@ -216,4 +216,64 @@ private struct SettingsToolbarButton: ViewModifier {
 
 extension View {
     func settingsToolbarButton() -> some View { modifier(SettingsToolbarButton()) }
+}
+
+// MARK: - Adaptive layout
+
+private struct ColumnSelectionKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// True when a list sits beside its detail pane (Mac, or a wide iPad
+    /// window), so rows should *select* rather than *push*.
+    var columnSelection: Bool {
+        get { self[ColumnSelectionKey.self] }
+        set { self[ColumnSelectionKey.self] = newValue }
+    }
+}
+
+/// Chooses between a side-by-side and a stacked layout from the space actually
+/// available — not the device type — so the same screen is right on an iPhone,
+/// a full-screen iPad, and an iPad window squeezed by Split View or Slide Over,
+/// and re-flows live as the window is resized. Always "wide" on macOS.
+struct WidthReader<Content: View>: View {
+    var threshold: CGFloat = 700
+    @ViewBuilder var content: (_ isWide: Bool) -> Content
+
+    var body: some View {
+        #if os(macOS)
+        content(true).environment(\.columnSelection, true)
+        #else
+        GeometryReader { proxy in
+            let wide = proxy.size.width >= threshold
+            content(wide)
+                .environment(\.columnSelection, wide)
+                .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+        #endif
+    }
+}
+
+/// A list column beside a detail pane: a draggable `HSplitView` on macOS, a
+/// fixed-width column on iPad.
+struct ColumnSplit<Sidebar: View, Detail: View>: View {
+    var sidebarWidth: CGFloat = 320
+    @ViewBuilder var sidebar: () -> Sidebar
+    @ViewBuilder var detail: () -> Detail
+
+    var body: some View {
+        #if os(macOS)
+        HSplitView {
+            sidebar().frame(minWidth: 230, idealWidth: sidebarWidth, maxWidth: 400)
+            detail().frame(minWidth: 360, maxWidth: .infinity)
+        }
+        #else
+        HStack(spacing: 0) {
+            sidebar().frame(width: sidebarWidth)
+            Divider()
+            detail().frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        #endif
+    }
 }

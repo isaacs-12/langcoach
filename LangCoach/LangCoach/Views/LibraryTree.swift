@@ -155,6 +155,7 @@ struct DocumentRow: View {
 
     @Environment(\.modelContext) private var context
     @Environment(NoteProcessor.self) private var processor
+    @Environment(\.columnSelection) private var columnSelection
 
     /// The notes this row's actions apply to: the whole selection when this row
     /// is part of a multi-selection, otherwise just this note.
@@ -178,13 +179,26 @@ struct DocumentRow: View {
             }
             .contextMenu { menu }
         #else
-        NavigationLink(value: doc) { label }
-            .contextMenu { menu }
-            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                Button(role: .destructive) { delete([doc]) } label: {
-                    Label("Delete", systemImage: "trash")
+        Group {
+            if columnSelection {
+                // Beside the detail pane (wide iPad): tapping selects.
+                Button {
+                    selection = [doc]
+                } label: {
+                    label.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .listRowBackground(selection.contains(doc) ? Theme.accent.opacity(0.16) : nil)
+            } else {
+                NavigationLink(value: doc) { label }
             }
+        }
+        .contextMenu { menu }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button(role: .destructive) { delete([doc]) } label: {
+                Label("Delete", systemImage: "trash")
+            }
+        }
         #endif
     }
 

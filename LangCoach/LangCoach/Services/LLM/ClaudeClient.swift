@@ -18,11 +18,20 @@ struct ClaudeClient: LLMClient {
 
         var body: [String: Any] = [
             "model": model,
-            "max_tokens": 4096,
+            // Thinking is on by default on current models and counts against
+            // this ceiling, so leave room beyond the visible reply.
+            "max_tokens": 8000,
             "messages": apiMessages,
         ]
         if !system.isEmpty { body["system"] = system }
-        if let temperature { body["temperature"] = temperature }
+        // `temperature` is deliberately not sent: current Claude models reject
+        // non-default sampling parameters with a 400.
+        _ = temperature
+        // These are short coaching tasks; low effort keeps them fast and cheap.
+        // (The 4.5-generation models don't accept the effort parameter.)
+        if !model.contains("-4-5") {
+            body["output_config"] = ["effort": "low"]
+        }
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -44,6 +53,10 @@ struct ClaudeClient: LLMClient {
             guard block["type"] as? String == "text" else { return nil }
             return block["text"] as? String
         }.joined()
+        guard !text.isEmpty else {
+            let reason = json["stop_reason"] as? String ?? "unknown"
+            throw LLMError.badResponse("Claude returned no text (stop reason: \(reason)).")
+        }
         return text
     }
 }

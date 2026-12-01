@@ -90,18 +90,62 @@ struct ContentView: View {
     }
 
     #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    /// A sidebar when there's room (iPad, full screen or a wide split), a tab
+    /// bar when there isn't (iPhone, or an iPad window narrowed by Split View
+    /// or Slide Over). Switches live as the window is resized.
     private var platformRoot: some View {
         @Bindable var navigator = navigator
-        return TabView(selection: $navigator.section) {
-            ForEach(AppSection.tabs) { section in
-                NavigationStack {
-                    Self.detail(for: section)
+        return Group {
+            if sizeClass == .regular {
+                NavigationSplitView {
+                    List(selection: Binding<AppSection?>(
+                        get: { navigator.section },
+                        set: { if let new = $0 { navigator.section = new } }
+                    )) {
+                        Section {
+                            ForEach(AppSection.allCases) { section in
+                                Label(section.title, systemImage: section.icon).tag(section)
+                            }
+                        }
+                        Section {
+                            Button {
+                                navigator.showingSettings = true
+                            } label: {
+                                Label("Settings", systemImage: "gearshape")
+                            }
+                        } footer: {
+                            Label(syncMonitor.summary, systemImage: syncMonitor.symbol)
+                                .font(.caption2)
+                        }
+                    }
+                    .navigationTitle("Lang Coach")
+                } detail: {
+                    NavigationStack {
+                        Self.detail(for: navigator.section)
+                    }
+                    .id(navigator.section)
                 }
-                .tabItem { Label(section.tabTitle, systemImage: section.icon) }
-                .tag(section)
+            } else {
+                TabView(selection: $navigator.section) {
+                    ForEach(AppSection.tabs) { section in
+                        NavigationStack {
+                            Self.detail(for: section)
+                        }
+                        .tabItem { Label(section.tabTitle, systemImage: section.icon) }
+                        .tag(section)
+                    }
+                }
             }
         }
         .tint(Theme.accent)
+        .onChange(of: sizeClass) { _, new in
+            // Drills has no tab of its own; land somewhere that exists.
+            if new != .regular, !AppSection.tabs.contains(navigator.section) {
+                navigator.section = .flashcards
+            }
+        }
         .sheet(isPresented: $navigator.showingSettings) {
             NavigationStack {
                 SettingsView()

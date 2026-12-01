@@ -90,43 +90,39 @@ struct FlashcardsView: View {
         }
     }
 
-    #if os(macOS)
     private var content: some View {
-        HSplitView {
-            List(selection: $selection) { deckRows }
-                .frame(minWidth: 220, idealWidth: 260, maxWidth: 320)
-            Group {
-                switch selection {
-                case .all, .none:
-                    AllDecksDetailView(cards: allCards, onStudy: { studying = $0 }, onDrill: { drilling = $0 })
-                case .deck(let deck):
-                    DeckDetailView(deck: deck, allCards: allCards,
-                                   onStudy: { studying = $0 }, onDrill: { drilling = $0 })
-                        .id(deck.persistentModelID)
+        WidthReader { wide in
+            if wide {
+                ColumnSplit(sidebarWidth: 290) {
+                    List(selection: $selection) { deckRows(selecting: true) }
+                } detail: {
+                    detail(for: selection ?? .all)
                 }
+            } else {
+                List { deckRows(selecting: false) }
             }
-            .frame(minWidth: 380, maxWidth: .infinity)
+        }
+        .navigationDestination(for: DeckSelection.self) { destination in
+            detail(for: destination)
         }
     }
-    #else
-    private var content: some View {
-        List { deckRows }
-            .navigationDestination(for: DeckSelection.self) { destination in
-                switch destination {
-                case .all:
-                    AllDecksDetailView(cards: allCards, onStudy: { studying = $0 }, onDrill: { drilling = $0 })
-                case .deck(let deck):
-                    DeckDetailView(deck: deck, allCards: allCards,
-                                   onStudy: { studying = $0 }, onDrill: { drilling = $0 })
-                }
-            }
-    }
-    #endif
 
     @ViewBuilder
-    private var deckRows: some View {
+    private func detail(for destination: DeckSelection) -> some View {
+        switch destination {
+        case .all:
+            AllDecksDetailView(cards: allCards, onStudy: { studying = $0 }, onDrill: { drilling = $0 })
+        case .deck(let deck):
+            DeckDetailView(deck: deck, allCards: allCards,
+                           onStudy: { studying = $0 }, onDrill: { drilling = $0 })
+                .id(deck.persistentModelID)
+        }
+    }
+
+    @ViewBuilder
+    private func deckRows(selecting: Bool) -> some View {
         Section {
-            row(for: .all) {
+            row(for: .all, selecting: selecting) {
                 HStack {
                     Label("All Decks", systemImage: "square.stack.3d.up")
                         .font(.body.weight(.medium))
@@ -139,7 +135,7 @@ struct FlashcardsView: View {
         }
         Section("Decks") {
             ForEach(decks) { deck in
-                row(for: .deck(deck)) {
+                row(for: .deck(deck), selecting: selecting) {
                     HStack(spacing: 10) {
                         Image(systemName: "rectangle.stack.fill")
                             .font(.system(size: 15))
@@ -168,13 +164,25 @@ struct FlashcardsView: View {
         }
     }
 
-    /// A list row that selects (macOS split view) or pushes (iOS stack).
+    /// A list row that selects (beside the detail pane) or pushes (stacked).
     @ViewBuilder
-    private func row<Content: View>(for target: DeckSelection, @ViewBuilder content: () -> Content) -> some View {
+    private func row<Content: View>(
+        for target: DeckSelection, selecting: Bool, @ViewBuilder content: () -> Content
+    ) -> some View {
         #if os(macOS)
         content().tag(target)
         #else
-        NavigationLink(value: target) { content() }
+        if selecting {
+            Button {
+                selection = target
+            } label: {
+                content().frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .listRowBackground((selection ?? .all) == target ? Theme.accent.opacity(0.16) : nil)
+        } else {
+            NavigationLink(value: target) { content() }
+        }
         #endif
     }
 
