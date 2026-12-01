@@ -64,10 +64,7 @@ struct UpdateSheetView: View {
     @ViewBuilder
     private var availableContent: some View {
         HStack(spacing: 14) {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Theme.brandGradient)
-                .frame(width: 56, height: 56)
-                .overlay(Text("한").font(.title.bold()).foregroundStyle(.white))
+            BrandMark(size: 56)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Update available").font(.title3.bold())
                 Text("Lang Coach \(updater.latest?.version ?? "?") — you have \(updater.currentVersion)")

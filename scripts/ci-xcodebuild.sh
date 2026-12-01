@@ -41,8 +41,31 @@ else
   TITLE="$PLATFORM build failed"
 fi
 
-BODY="$(printf '### Errors\n```\n%s\n```\n### Warnings\n```\n%s\n```\n### Log tail\n```\n%s\n```\n' \
-  "${ERRORS:-none}" "${WARNINGS:-none}" "$(tail -25 "$LOG" | sed "s#$PWD/##g")")"
+# Launch smoke test (macOS): there is no UI test target, so at least prove the
+# app starts — the SwiftData schema loads, every scene finds its environment
+# objects — and stays up for a few seconds.
+SMOKE="not run"
+if [ "$STATUS" -eq 0 ] && [ "$PLATFORM" = "macOS" ] && [ "${SKIP_LAUNCH_SMOKE:-}" != "1" ]; then
+  APP="build/ci-macOS/Build/Products/Debug/LangCoach.app"
+  "$APP/Contents/MacOS/LangCoach" > launch.log 2>&1 &
+  APP_PID=$!
+  sleep 12
+  if kill -0 "$APP_PID" 2>/dev/null; then
+    SMOKE="launched and stayed up for 12s"
+    kill "$APP_PID" 2>/dev/null || true
+  else
+    wait "$APP_PID" 2>/dev/null; CODE=$?
+    SMOKE="app exited during launch (status $CODE)"
+    STATUS=1; CONCLUSION=failure; TITLE="macOS launch smoke test failed"
+  fi
+  echo "Launch smoke test: $SMOKE"
+  # Surface storage/schema complaints even when the app survives them.
+  SMOKE="$SMOKE
+$(grep -iE 'fatal|error|couldn.t be opened|CoreData|SwiftData' launch.log | head -25 || true)"
+fi
+
+BODY="$(printf '### Errors\n```\n%s\n```\n### Warnings\n```\n%s\n```\n### Launch smoke test\n```\n%s\n```\n### Log tail\n```\n%s\n```\n' \
+  "${ERRORS:-none}" "${WARNINGS:-none}" "$SMOKE" "$(tail -25 "$LOG" | sed "s#$PWD/##g")")"
 
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   printf '## %s\n%s\n' "$TITLE" "$BODY" >> "$GITHUB_STEP_SUMMARY"

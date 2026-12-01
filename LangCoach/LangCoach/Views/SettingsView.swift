@@ -336,10 +336,7 @@ private struct SyncSettingsSections: View {
 private struct AboutSettingsView: View {
     var body: some View {
         VStack(spacing: 14) {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Theme.brandGradient)
-                .frame(width: 72, height: 72)
-                .overlay(Text("한").font(.largeTitle.bold()).foregroundStyle(.white))
+            BrandMark(size: 72)
             Text("Lang Coach").font(.title2.bold())
             Text("Version \(AppInfo.version) (\(AppInfo.build))")
                 .font(.caption)

@@ -445,3 +445,63 @@ struct SessionTopBar<Trailing: View>: View {
         .padding()
     }
 }
+
+// MARK: - Brand mark
+
+/// The blue half of a taegeuk: the lower half-disc with the S-curve cut into it.
+private struct TaegeukBlue: Shape {
+    func path(in rect: CGRect) -> Path {
+        let r = min(rect.width, rect.height) / 2
+        let c = CGPoint(x: rect.midX, y: rect.midY)
+        var path = Path()
+        path.move(to: CGPoint(x: c.x - r, y: c.y))
+        // Note: with SwiftUI's flipped y-axis, `clockwise: true` sweeps toward
+        // decreasing angles.
+        path.addArc(center: c, radius: r, startAngle: .degrees(180), endAngle: .degrees(0), clockwise: true)
+        path.addArc(center: CGPoint(x: c.x + r / 2, y: c.y), radius: r / 2,
+                    startAngle: .degrees(0), endAngle: .degrees(180), clockwise: true)
+        path.addArc(center: CGPoint(x: c.x - r / 2, y: c.y), radius: r / 2,
+                    startAngle: .degrees(0), endAngle: .degrees(180), clockwise: false)
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// The app's mark, drawn to match the app icon: the letter ㅎ with a taegeuk
+/// (the red-and-blue circle of the Korean flag) as its ring.
+struct BrandMark: View {
+    var size: CGFloat = 40
+
+    private static let ink = Color(red: 0.10, green: 0.11, blue: 0.17)
+    private static let paper = Color(red: 0.98, green: 0.98, blue: 0.97)
+    private static let red = Color(red: 0.80, green: 0.18, blue: 0.23)
+    private static let blue = Color(red: 0.0, green: 0.28, blue: 0.63)
+
+    var body: some View {
+        // Proportions follow the 1024-pt icon artwork.
+        let unit = size / 1024
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
+                .fill(Self.paper)
+            Capsule().fill(Self.ink)
+                .frame(width: 268 * unit, height: 104 * unit)
+                .position(x: 512 * unit, y: 236 * unit)
+            Capsule().fill(Self.ink)
+                .frame(width: 548 * unit, height: 104 * unit)
+                .position(x: 512 * unit, y: 392 * unit)
+            ZStack {
+                Circle().fill(Self.red)
+                TaegeukBlue().fill(Self.blue)
+            }
+            .rotationEffect(.degrees(33))
+            .frame(width: 392 * unit, height: 392 * unit)
+            .position(x: 512 * unit, y: 652 * unit)
+        }
+        .frame(width: size, height: size)
+        .overlay(
+            RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        )
+        .accessibilityHidden(true)
+    }
+}

@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Human-readable Google Drive sync status, shared by every place that shows it.
 @MainActor

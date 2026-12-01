@@ -217,14 +217,7 @@ struct ContentView: View {
 
     private var brandHeader: some View {
         HStack(spacing: 12) {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Theme.brandGradient)
-                .frame(width: 40, height: 40)
-                .overlay(
-                    Text("한")
-                        .font(.title2.weight(.bold))
-                        .foregroundStyle(.white)
-                )
+            BrandMark(size: 40)
             VStack(alignment: .leading, spacing: 0) {
                 Text("Lang Coach").font(.headline)
                 Text("Korean").font(.caption).foregroundStyle(.secondary)
