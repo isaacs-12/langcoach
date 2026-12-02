@@ -97,22 +97,45 @@ struct PaneHeader<Trailing: View>: View {
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
+        // One row when the whole title and the buttons fit; otherwise the buttons
+        // drop below the title (a phone), instead of squeezing both until button
+        // labels wrap letter by letter and the title is cut to "Travel…".
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                titleBlock(titleLines: 1)
+                Spacer(minLength: 8)
+                buttons
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                titleBlock(titleLines: 2)
+                buttons
+            }
+        }
+    }
+
+    private func titleBlock(titleLines: Int) -> some View {
         HStack(spacing: 12) {
             IconTile(systemImage: systemImage, size: 40)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.system(.title2, design: .rounded).weight(.bold))
-                    .lineLimit(1)
+                    .lineLimit(titleLines)
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(titleLines)
                 }
             }
-            Spacer(minLength: 8)
+        }
+    }
+
+    private var buttons: some View {
+        HStack(spacing: 10) {
             trailing()
         }
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
     }
 }
 

@@ -39,28 +39,44 @@ struct TargetedReviewView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Reviewing")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Text(doc.title)
-                    .font(.headline)
-                    .lineLimit(1)
+        // Title beside the mode switch when it fits; otherwise the switch goes
+        // under the title, so a long lesson name isn't cut to a few letters.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 14) {
+                titleBlock(lines: 1)
+                Spacer(minLength: 12)
+                modePicker
             }
-            Spacer(minLength: 12)
-            Picker("Mode", selection: $mode) {
-                ForEach(Mode.allCases) { m in
-                    Text(m.label).tag(m)
-                }
+            VStack(alignment: .leading, spacing: 8) {
+                titleBlock(lines: 2)
+                modePicker
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .background(.bar)
+    }
+
+    private func titleBlock(lines: Int) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text("Reviewing")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Text(doc.title)
+                .font(.headline)
+                .lineLimit(lines)
+        }
+    }
+
+    private var modePicker: some View {
+        Picker("Mode", selection: $mode) {
+            ForEach(Mode.allCases) { m in
+                Text(m.label).tag(m)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
     }
 }
 
