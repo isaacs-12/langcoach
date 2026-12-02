@@ -44,6 +44,7 @@ struct ContentView: View {
     @State private var selection: AppSection? = .library
     @Environment(\.openSettings) private var openSettings
     @Environment(\.openWindow) private var openWindow
+    @State private var developerShortcut = DeveloperModeShortcut.shared
 
     var body: some View {
         @Bindable var updater = updater
@@ -56,7 +57,15 @@ struct ContentView: View {
         .frame(minWidth: 900, minHeight: 600)
         .sheet(isPresented: $coach.isShowingSetup) { AISetupView() }
         .sheet(isPresented: $updater.showSheet) { UpdateSheetView() }
+        .alert(developerShortcut.notice ?? "", isPresented: Binding(
+            get: { developerShortcut.notice != nil },
+            set: { if !$0 { developerShortcut.notice = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        }
         .onAppear {
+            // Hidden developer mode toggle: ⌃⌥⌘D.
+            developerShortcut.install()
             if coach.shouldAutoShowSetup { coach.isShowingSetup = true }
             #if DEBUG
             DevLaunchHooks.run(coach: coach, showKoreanCheck: { openWindow(id: KoreanEvalView.windowID) })
@@ -172,6 +181,9 @@ struct ContentView: View {
     @Environment(Coach.self) private var coach
     @State private var tab: PhoneTab = .section(.library)
     @State private var settingsPath: [SettingsRoute] = []
+    @AppStorage(DeveloperMode.key) private var developerMode = false
+    @State private var unlock = DeveloperModeUnlock()
+    @State private var developerModeNotice: String?
 
     enum PhoneTab: Hashable {
         case section(AppSection)
@@ -201,6 +213,20 @@ struct ContentView: View {
             .badge(coach.isReady ? 0 : 1)
         }
         .tint(Theme.accent)
+        // Hidden developer mode: Library ⇄ Settings, 4 switches within 2 seconds.
+        .onChange(of: tab) { old, new in
+            let pair: Set<PhoneTab> = [.section(.library), .settings]
+            if unlock.register(qualifying: pair.contains(old) && pair.contains(new)) {
+                developerMode.toggle()
+                developerModeNotice = DeveloperMode.message(enabled: developerMode)
+            }
+        }
+        .alert(developerModeNotice ?? "", isPresented: Binding(
+            get: { developerModeNotice != nil },
+            set: { if !$0 { developerModeNotice = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        }
         .environment(\.openAppSettings, OpenAppSettingsAction { tab = .settings })
         .sheet(isPresented: $coach.isShowingSetup) { AISetupView() }
         .onAppear {

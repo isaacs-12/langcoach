@@ -27,6 +27,7 @@ private struct ProviderSettingsView: View {
     @State private var saved = false
     @State private var signingIn: Task<Void, Never>?
     @State private var signInError: String?
+    @AppStorage(DeveloperMode.key) private var developerMode = false
     @Environment(\.openURL) private var openURL
     #if os(macOS)
     @Environment(\.openWindow) private var openWindow
@@ -85,12 +86,16 @@ private struct ProviderSettingsView: View {
 
             #if os(macOS)
             Section {
-                HStack {
-                    Text("See how well the current model handles Korean study tasks.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Run Korean check…") { openWindow(id: KoreanEvalView.windowID) }
+                // Developer tools stay hidden unless developer mode is on (⌃⌥⌘D).
+                if developerMode {
+                    HStack {
+                        Text("See how well the current model handles Korean study tasks.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Run Korean check…") { openWindow(id: KoreanEvalView.windowID) }
+                    }
+                    Toggle("Developer mode", isOn: $developerMode)
                 }
                 HStack {
                     Text("Walk through the easy setup options again.")
@@ -108,18 +113,27 @@ private struct ProviderSettingsView: View {
             }
             #else
             Section {
-                NavigationLink(value: SettingsRoute.koreanCheck) {
-                    Label("Korean check", systemImage: "checklist")
-                }
                 Button {
                     coach.isShowingSetup = true
                 } label: {
                     Label("Setup assistant", systemImage: "wand.and.stars")
                 }
+                // Developer tools stay hidden unless developer mode is on
+                // (switch Library ⇄ Settings 4 times within 2 seconds).
+                if developerMode {
+                    NavigationLink(value: SettingsRoute.koreanCheck) {
+                        Label("Korean check", systemImage: "checklist")
+                    }
+                    Toggle(isOn: $developerMode) {
+                        Label("Developer mode", systemImage: "hammer")
+                    }
+                }
             } header: {
                 Text("Tools")
             } footer: {
-                Text("Korean check tests the current model on real study tasks. The setup assistant walks through the easy options again.")
+                Text(developerMode
+                     ? "The setup assistant walks through the easy options again. Korean check tests the current model on real study tasks."
+                     : "Walk through the easy setup options again.")
             }
             Section {
                 NavigationLink(value: SettingsRoute.about) {
