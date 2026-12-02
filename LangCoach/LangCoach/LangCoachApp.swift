@@ -80,6 +80,15 @@ struct LangCoachApp: App {
         .windowToolbarStyle(.unified)
         .defaultSize(width: 860, height: 760)
 
+        // "Korean check": compare providers on the app's real Korean tasks.
+        // Opened from Settings → Tools.
+        Window("Korean check", id: KoreanEvalView.windowID) {
+            KoreanEvalView()
+                .environment(coach)
+        }
+        .modelContainer(container)
+        .defaultSize(width: 860, height: 760)
+
         Settings {
             SettingsView()
                 .environment(coach)

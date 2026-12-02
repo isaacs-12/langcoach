@@ -38,7 +38,7 @@ struct TranslateView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !coach.hasKey { APIKeyMissingBanner() }
+            if !coach.isReady { APIKeyMissingBanner() }
             content
         }
         .background(PracticeBackground())
@@ -129,7 +129,7 @@ struct TranslateView: View {
                     Label("Start", systemImage: "sparkles")
                 }
                 .buttonStyle(.primary).frame(maxWidth: 440)
-                .disabled(!coach.hasKey)
+                .disabled(!coach.isReady)
             }
             .padding(.vertical, 40)
             .padding(.horizontal, 24)
@@ -255,7 +255,7 @@ struct TranslateView: View {
             .buttonStyle(.plain)
             .font(.caption.weight(.medium))
             .foregroundStyle(.secondary)
-            .disabled(loadingHint || !coach.hasKey)
+            .disabled(loadingHint || !coach.isReady)
             .help("Reveal a suggested translation to help you when you're stuck")
         }
     }
@@ -293,7 +293,7 @@ struct TranslateView: View {
     // MARK: - Actions
 
     private func peek() {
-        guard hint == nil, !loadingHint, coach.hasKey else { return }
+        guard hint == nil, !loadingHint, coach.isReady else { return }
         errorText = nil
         loadingHint = true
         Task {

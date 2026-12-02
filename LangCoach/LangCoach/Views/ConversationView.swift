@@ -37,7 +37,7 @@ struct ConversationView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !coach.hasKey {
+            if !coach.isReady {
                 APIKeyMissingBanner()
             }
             if messages.isEmpty {
@@ -141,7 +141,7 @@ struct ConversationView: View {
                 }
                 .buttonStyle(.primary)
                 .frame(maxWidth: 440)
-                .disabled(!coach.hasKey || sending)
+                .disabled(!coach.isReady || sending)
             }
             .padding(.vertical, 40)
             .padding(.horizontal, 24)
@@ -212,13 +212,23 @@ struct ConversationView: View {
     }
 
     private var canSend: Bool {
-        coach.hasKey && !sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        coach.isReady && !sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     // MARK: - System prompt
 
     private func systemPrompt() -> String {
-        var p = """
+        var p = Self.basePrompt(level: level)
+        if !topic.trimmingCharacters(in: .whitespaces).isEmpty {
+            p += "\n\nToday's topic/scenario: \(topic)."
+        }
+        return withNotesContext(p)
+    }
+
+    /// The core texting-partner prompt, shared with the Korean quality check so
+    /// the eval exercises exactly what users get.
+    static func basePrompt(level: Level) -> String {
+        """
         You are 코치, a warm, patient Korean texting partner for a language learner. \
         You are chatting over text messages, so write like a friend texting: short, \
         casual, natural. Level: \(level.rawValue). \(level.guidance)
@@ -239,9 +249,10 @@ struct ConversationView: View {
         "correction": if hasErrors, the corrected/natural Korean version of what they wrote, else "",
         "note": if hasErrors, a brief English explanation of the fix (1-2 sentences), else "".
         """
-        if !topic.trimmingCharacters(in: .whitespaces).isEmpty {
-            p += "\n\nToday's topic/scenario: \(topic)."
-        }
+    }
+
+    private func withNotesContext(_ base: String) -> String {
+        var p = base
         if let context = notesContext() {
             if lesson != nil {
                 // Targeted review: drill the lesson's grammar hard. Topics can roam,
@@ -355,7 +366,7 @@ struct ConversationView: View {
 
     private func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !sending, coach.hasKey else { return }
+        guard !text.isEmpty, !sending, coach.isReady else { return }
         errorText = nil
         draft = ""
         let userTurn = ChatTurn(role: .me, text: text)

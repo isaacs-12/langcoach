@@ -385,7 +385,7 @@ struct LibraryView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .disabled(!coach.hasKey)
+                    .disabled(!coach.isReady)
                 }
             }
             if doc.hasMemory {
@@ -418,9 +418,9 @@ struct LibraryView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } else {
-                Text(coach.hasKey
+                Text(coach.isReady
                      ? "A compact summary used for translation and conversation practice. Generated automatically on import."
-                     : "Set up an API key to distill this note into practice context.")
+                     : "Set up AI to distill this note into practice context.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -432,7 +432,7 @@ struct LibraryView: View {
 
     private func distill(_ doc: StudyDocument) {
         let id = doc.persistentModelID
-        guard coach.hasKey, !distilling.contains(id) else { return }
+        guard coach.isReady, !distilling.contains(id) else { return }
         distilling.insert(id)
         // Prefer bold-annotated text so the distiller can prioritize what the
         // student emphasized; fall back to plain text when there's no formatting.
@@ -499,7 +499,7 @@ struct LibraryView: View {
         }
         try? context.save()
         // Distill each new note into a compact study memory in the background.
-        if coach.hasKey {
+        if coach.isReady {
             for doc in imported { distill(doc) }
         }
         if !failures.isEmpty {

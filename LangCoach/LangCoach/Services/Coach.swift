@@ -17,7 +17,7 @@ final class Coach {
     var quickModel: String {
         didSet { UserDefaults.standard.set(quickModel, forKey: Keys.quickModel) }
     }
-    /// Bumped whenever the key changes so SwiftUI views recompute `hasKey`.
+    /// Bumped whenever the key changes so SwiftUI views recompute `isReady`.
     private(set) var keyRevision: Int = 0
 
     private enum Keys {
@@ -36,10 +36,27 @@ final class Coach {
 
     // MARK: - API key management
 
-    var hasKey: Bool {
+    /// Whether the active provider can take requests: a stored key for cloud
+    /// providers, or Apple Intelligence being available for the on-device model.
+    var isReady: Bool {
         _ = keyRevision // establish dependency for @Observable
+        if providerKind == .apple { return AppleOnDevice.isAvailable }
         guard let k = Keychain.get(account: providerKind.keychainAccount) else { return false }
         return !k.isEmpty
+    }
+
+    /// Drives the first-run "Choose how Lang Coach thinks" sheet in the main window.
+    var isShowingSetup = false
+
+    private static let setupDismissedKey = "onboarding.setupDismissed"
+
+    /// Opens the setup sheet automatically only until the user sets up or dismisses it.
+    var shouldAutoShowSetup: Bool {
+        !isReady && !UserDefaults.standard.bool(forKey: Self.setupDismissedKey)
+    }
+
+    func markSetupDismissed() {
+        UserDefaults.standard.set(true, forKey: Self.setupDismissedKey)
     }
 
     func key(for kind: LLMProviderKind) -> String {
@@ -58,15 +75,50 @@ final class Coach {
         keyRevision += 1
     }
 
+    // MARK: - Guided setup
+
+    /// Signs in to OpenRouter in the browser, stores the returned key, and
+    /// switches to OpenRouter.
+    func connectOpenRouter() async throws {
+        let key = try await OpenRouterAuth.signIn()
+        setKey(key, for: .openrouter)
+        switchProvider(to: .openrouter)
+    }
+
+    /// Checks a pasted Gemini key with a free, read-only call (list models), then
+    /// stores it and switches to Gemini. Throws a user-facing error if it fails.
+    func connectGemini(key raw: String) async throws {
+        let key = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var components = URLComponents(string: "https://generativelanguage.googleapis.com/v1beta/models")!
+        components.queryItems = [URLQueryItem(name: "pageSize", value: "1"), URLQueryItem(name: "key", value: key)]
+        let (data, response) = try await URLSession.shared.data(from: components.url!)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200...299).contains(status) else {
+            let body = String(data: data, encoding: .utf8) ?? ""
+            if status == 400 || status == 403 || body.contains("API_KEY_INVALID") {
+                throw LLMError.badResponse("Google didn't accept that key. Copy it again from AI Studio and paste it here.")
+            }
+            throw LLMError.http(status, String(body.prefix(300)))
+        }
+        setKey(key, for: .gemini)
+        if providerKind != .gemini { switchProvider(to: .gemini) }
+    }
+
     // MARK: - Client resolution
 
     private func makeClient(model: String) throws -> LLMClient {
+        if providerKind == .apple {
+            guard let client = AppleOnDevice.makeClient() else { throw LLMError.missingKey(.apple) }
+            return client
+        }
         let key = Keychain.get(account: providerKind.keychainAccount) ?? ""
         guard !key.isEmpty else { throw LLMError.missingKey(providerKind) }
         switch providerKind {
         case .gemini: return GeminiClient(apiKey: key, model: model)
+        case .openrouter: return OpenAIClient.openRouter(apiKey: key, model: model)
         case .claude: return ClaudeClient(apiKey: key, model: model)
         case .openai: return OpenAIClient(apiKey: key, model: model)
+        case .apple: throw LLMError.missingKey(.apple) // handled above
         }
     }
 

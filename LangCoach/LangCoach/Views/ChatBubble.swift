@@ -128,13 +128,15 @@ struct TypingIndicator: View {
 }
 
 struct APIKeyMissingBanner: View {
-    @Environment(\.openSettings) private var openSettings
+    @Environment(Coach.self) private var coach
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
-            Text("Add an AI API key to enable coaching.").font(.callout)
+            Text(coach.providerKind == .apple
+                 ? "Apple Intelligence isn't available. Choose another way to power coaching."
+                 : "Set up AI to enable coaching.").font(.callout)
             Spacer()
-            Button("Open Settings") { openSettings() }
+            Button("Set up…") { coach.isShowingSetup = true }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
         }
