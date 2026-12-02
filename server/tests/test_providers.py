@@ -143,7 +143,7 @@ async def test_openai_request_and_usage() -> None:
     body = json.loads(request.content)
     assert body["model"] == "m-1"
     assert body["max_completion_tokens"] == 64
-    assert body["temperature"] == 0.7
+    assert "temperature" not in body
     assert [m["role"] for m in body["messages"]] == ["system", "user", "assistant", "user"]
 
 

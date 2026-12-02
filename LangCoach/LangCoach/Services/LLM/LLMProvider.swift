@@ -53,9 +53,9 @@ enum LLMProviderKind: String, CaseIterable, Identifiable, Codable {
     /// The default high-quality model, used for conversation where output quality matters.
     var defaultModel: String {
         switch self {
-        case .gemini: return "gemini-2.5-flash"
+        case .gemini: return "gemini-3.8-flash"
         case .claude: return "claude-sonnet-5-5"
-        case .openai: return "gpt-4o"
+        case .openai: return "gpt-6.2-sol"
         case .hosted: return "chat"
         case .onDevice: return "on-device"
         }
@@ -65,9 +65,9 @@ enum LLMProviderKind: String, CaseIterable, Identifiable, Codable {
     /// extraction, and note distillation where cost matters more than nuance.
     var defaultQuickModel: String {
         switch self {
-        case .gemini: return "gemini-2.5-flash-lite"
+        case .gemini: return "gemini-3.5-flash-lite"
         case .claude: return "claude-haiku-5-5"
-        case .openai: return "gpt-4o-mini"
+        case .openai: return "gpt-6-luna"
         case .hosted: return "quick"
         case .onDevice: return "on-device"
         }
@@ -75,10 +75,9 @@ enum LLMProviderKind: String, CaseIterable, Identifiable, Codable {
 
     var suggestedModels: [String] {
         switch self {
-        case .gemini: return ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
-        case .claude: return ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5",
-                              "claude-sonnet-4-6", "claude-haiku-4-5"]
-        case .openai: return ["gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini"]
+        case .gemini: return ["gemini-4-carbon", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
+        case .claude: return ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
+        case .openai: return ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"]
         case .hosted, .onDevice: return []
         }
     }

@@ -219,7 +219,7 @@ async def test_tier_selects_the_model_and_the_client_cannot(harness: Harness) ->
     async with harness.client() as client:
         quick = await client.post(
             "/v1/chat",
-            json=chat_body(tier="quick", model="gemini-2.5-pro", max_output_tokens=999_999),
+            json=chat_body(tier="quick", model="gemini-4-carbon", max_output_tokens=999_999),
             headers=bearer(token),
         )
         unknown = await client.post("/v1/chat", json=chat_body(tier="pro"), headers=bearer(token))
@@ -239,7 +239,7 @@ async def test_tier_selects_the_model_and_the_client_cannot(harness: Harness) ->
     (sent,) = harness.upstream.requests
     assert sent.url.path.endswith("/models/test-quick:generateContent")
     assert json.loads(sent.content)["generationConfig"]["maxOutputTokens"] == 200
-    assert b"gemini-2.5-pro" not in sent.content and b"999999" not in sent.content
+    assert b"gemini-4-carbon" not in sent.content and b"999999" not in sent.content
 
 
 async def test_daily_budget_exceeded(harness: Harness) -> None:

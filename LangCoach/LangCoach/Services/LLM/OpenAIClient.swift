@@ -20,10 +20,12 @@ struct OpenAIClient: LLMClient {
             ])
         }
 
+        // `temperature` is deliberately not sent: OpenAI's reasoning-era models
+        // (gpt-5 onward) reject anything but the default.
+        _ = temperature
         let body: [String: Any] = [
             "model": model,
             "messages": apiMessages,
-            "temperature": temperature ?? 0.7,
         ]
 
         var request = URLRequest(url: url)

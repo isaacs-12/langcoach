@@ -290,3 +290,26 @@ final class ParsingTests: XCTestCase {
         XCTAssertNil(StudyMemory.vocabPair("water — 물"))
     }
 }
+
+final class RetiredModelsTests: XCTestCase {
+    func testRetiredFamiliesAreReplaced() {
+        for old in ["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash", "gpt-4o", "gpt-4o-mini",
+                    "gpt-4.1-mini", "gpt-4o-2024-08-06", "gpt-5", "gpt-5-mini", "o3", "claude-sonnet-4-6", "claude-haiku-4-5"] {
+            XCTAssertTrue(RetiredModels.isRetired(old), old)
+            XCTAssertEqual(RetiredModels.current(old, fallback: "new"), "new", old)
+        }
+    }
+
+    func testCurrentModelsAreKept() {
+        for current in ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-4-carbon", "gpt-6.2-sol", "gpt-6-luna",
+                        "gpt-5.6-luna", "claude-sonnet-5-5", "claude-haiku-5-5", "chat", "quick", "on-device"] {
+            XCTAssertFalse(RetiredModels.isRetired(current), current)
+            XCTAssertEqual(RetiredModels.current(current, fallback: "x"), current)
+        }
+    }
+
+    func testMissingSavedModelUsesFallback() {
+        XCTAssertEqual(RetiredModels.current(nil, fallback: "d"), "d")
+        XCTAssertEqual(RetiredModels.current("", fallback: "d"), "d")
+    }
+}

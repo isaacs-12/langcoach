@@ -45,8 +45,11 @@ final class Coach {
         let defaults = UserDefaults.standard
         let kind = LLMProviderKind(rawValue: defaults.string(forKey: Keys.provider) ?? "") ?? .gemini
         self.providerKind = kind
-        self.model = defaults.string(forKey: Keys.model) ?? kind.defaultModel
-        self.quickModel = defaults.string(forKey: Keys.quickModel) ?? kind.defaultQuickModel
+        // A saved model the provider has since retired would make every request
+        // 404; fall back to the current default (didSet doesn't run in init, so
+        // the stale value is overwritten the next time the user changes it).
+        self.model = RetiredModels.current(defaults.string(forKey: Keys.model), fallback: kind.defaultModel)
+        self.quickModel = RetiredModels.current(defaults.string(forKey: Keys.quickModel), fallback: kind.defaultQuickModel)
         self.useOnDeviceWhenOffline = defaults.object(forKey: Keys.onDeviceFallback) as? Bool ?? true
     }
 

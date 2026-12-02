@@ -87,7 +87,7 @@ read).
 | --- | --- | --- |
 | `PROVIDER` | `gemini` | `gemini` \| `anthropic` \| `openai` |
 | `API_KEY` | | Provider key. Required to serve; not needed by the admin CLI |
-| `CHAT_MODEL` / `QUICK_MODEL` | per provider | gemini: `gemini-2.5-flash` / `gemini-2.5-flash-lite` |
+| `CHAT_MODEL` / `QUICK_MODEL` | per provider | gemini: `gemini-3.8-flash` / `gemini-3.5-flash-lite` |
 | `PRICES` | `{}` | JSON merged over the defaults: `{"model": {"input": 0.30, "output": 2.50}}`, USD per 1M tokens |
 | `MAX_OUTPUT_TOKENS_CHAT` / `_QUICK` | `1024` / `2048` | Always sent to the provider |
 | `MAX_INPUT_CHARS` | `60000` | `system` + all message contents |
@@ -110,16 +110,19 @@ read).
 
 Provider notes:
 
-- **Gemini 2.5** bills thinking tokens as output and counts them against
+- **Gemini** bills thinking tokens as output and counts them against
   `maxOutputTokens`. Thinking is disabled by default (`thinkingBudget: 0`) so a 1024-token
-  reply is not consumed by reasoning. Models that cannot disable thinking (2.5 Pro) need
-  `LANGCOACH_GEMINI_THINKING_BUDGET=none` and a larger output ceiling.
+  reply is not consumed by reasoning. Models that cannot disable thinking (Pro-class) need
+  `LANGCOACH_GEMINI_THINKING_BUDGET=none` and a larger output ceiling. `thinkingBudget: 0`
+  has not yet been checked against the 3.x models; if they reject it, use `none`.
 - **Anthropic** defaults to `claude-opus-5-5` (chat) and `claude-haiku-5-5` (quick);
   `claude-sonnet-5-5` is also in the price table as a cheaper chat option. `temperature` is
   not forwarded because current Claude models reject non-default sampling parameters. These
   models think by default and thinking counts against `max_tokens`, so `effort` is sent as
   `low`; raise `LANGCOACH_MAX_OUTPUT_TOKENS_*` if replies are cut short.
-- **OpenAI** uses `max_completion_tokens`.
+- **OpenAI** defaults to `gpt-6.1-terra` (chat) and `gpt-6-luna` (quick), uses
+  `max_completion_tokens`, and does not forward `temperature` (gpt-5-era and later models
+  reject non-default values).
 
 ## How spend is bounded
 

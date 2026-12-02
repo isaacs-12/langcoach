@@ -66,10 +66,10 @@ def test_defaults_per_provider_all_have_prices() -> None:
         assert (settings.chat_model, settings.quick_model) == (models["chat"], models["quick"])
     default = Settings(_env_file=None)
     assert default.provider == "gemini"
-    assert default.model_for("chat") == "gemini-2.5-flash"
-    assert default.model_for("quick") == "gemini-2.5-flash-lite"
+    assert default.model_for("chat") == "gemini-3.8-flash"
+    assert default.model_for("quick") == "gemini-3.5-flash-lite"
     assert (default.max_output_tokens("chat"), default.max_output_tokens("quick")) == (1024, 2048)
-    assert default.price_for("gemini-2.5-flash") == Price(300_000, 2_500_000)
+    assert default.price_for("gemini-3.8-flash") == Price(1_500_000, 7_500_000)
 
 
 def test_unknown_model_without_price_refuses_to_start() -> None:
@@ -85,7 +85,7 @@ def test_settings_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LANGCOACH_GEMINI_THINKING_BUDGET", "none")
     settings = Settings(_env_file=None)
     assert settings.price_for("gemini-9-ultra") == Price(1_500_000, 6_000_000)
-    assert settings.price_for("gemini-2.5-flash-lite") == Price(100_000, 400_000)
+    assert settings.price_for("gemini-3.5-flash-lite") == Price(300_000, 2_500_000)
     assert settings.daily_usd == 0.25
     assert settings.kill_switch is True
     assert settings.gemini_thinking_budget is None

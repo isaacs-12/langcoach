@@ -81,14 +81,13 @@ current numbers):
 
 | Provider | Default chat model | Default quick model | Chat $ (in/out) | Quick $ (in/out) |
 |---|---|---|---|---|
-| [Google Gemini](https://ai.google.dev/pricing) | gemini-2.5-flash | gemini-2.5-flash-lite | ~$0.30 / $2.50 | ~$0.10 / $0.40 |
-| [Anthropic Claude](https://claude.com/pricing#api) | claude-sonnet-4-6 | claude-haiku-4-5 | $3.00 / $15.00 | $1.00 / $5.00 |
-| [OpenAI](https://openai.com/api/pricing/) | gpt-4o | gpt-4o-mini | ~$2.50 / $10.00 | ~$0.15 / $0.60 |
+| [Google Gemini](https://ai.google.dev/pricing) | gemini-3.8-flash | gemini-3.5-flash-lite | $1.50 / $7.50 ($0.75 / $3.75 through 2026) | $0.30 / $2.50 |
+| [Anthropic Claude](https://claude.com/pricing#api) | claude-sonnet-5-5 | claude-haiku-5-5 | $2.00 / $10.00 | $0.10 / $0.50 |
+| [OpenAI](https://openai.com/api/pricing/) | gpt-6.2-sol | gpt-6-luna | $2.00 / $10.00 | $0.10 / $0.50 |
 
 For scale: a full 30-message conversation session sends roughly 50k tokens in and 10k out —
-about **$0.04 on Gemini defaults**, or ~$0.30 on Claude defaults. A month of daily study
-usually lands between "free" and a couple of dollars on Gemini, or a few dollars on the
-premium providers. Because practice context is distilled (see *study memories* below), your
+about **$0.15 on Gemini defaults** ($0.08 through 2026), or ~$0.20 on Claude or OpenAI
+defaults. A month of daily study usually lands at a few dollars on any provider. Because practice context is distilled (see *study memories* below), your
 notes aren't re-sent in full with every message, which keeps token usage low.
 
 ## Features

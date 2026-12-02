@@ -264,8 +264,8 @@ class OpenAIProvider(_HttpProvider):
             "messages": chat,
             "max_completion_tokens": max_output_tokens,
         }
-        if temperature is not None:
-            body["temperature"] = temperature
+        # `temperature` is deliberately not forwarded: OpenAI's reasoning-era models
+        # (gpt-5 onward) reject anything but the default.
         data = await self._post(self.URL, {"Authorization": f"Bearer {self._api_key}"}, body)
 
         usage = data.get("usage")

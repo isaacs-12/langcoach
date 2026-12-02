@@ -14,9 +14,9 @@ ProviderName = Literal["gemini", "anthropic", "openai"]
 # Model ids and prices go stale. Verify both against the provider's pricing page before
 # deploying, and override with LANGCOACH_CHAT_MODEL / LANGCOACH_QUICK_MODEL / LANGCOACH_PRICES.
 DEFAULT_MODELS: dict[ProviderName, dict[Tier, str]] = {
-    "gemini": {"chat": "gemini-2.5-flash", "quick": "gemini-2.5-flash-lite"},
+    "gemini": {"chat": "gemini-3.8-flash", "quick": "gemini-3.5-flash-lite"},
     "anthropic": {"chat": "claude-opus-5-5", "quick": "claude-haiku-5-5"},
-    "openai": {"chat": "gpt-4.1-mini", "quick": "gpt-4.1-nano"},
+    "openai": {"chat": "gpt-6.1-terra", "quick": "gpt-6-luna"},
 }
 
 
@@ -28,13 +28,16 @@ class ModelPrice(BaseModel):
 
 
 DEFAULT_PRICES: dict[str, ModelPrice] = {
-    "gemini-2.5-flash": ModelPrice(input=0.30, output=2.50),
-    "gemini-2.5-flash-lite": ModelPrice(input=0.10, output=0.40),
+    # gemini-3.8-flash is $0.75 / $3.75 until 2026-12-31; the 2027 list price is used so the
+    # caps don't loosen when the introductory rate ends.
+    "gemini-3.8-flash": ModelPrice(input=1.50, output=7.50),
+    "gemini-3.5-flash-lite": ModelPrice(input=0.30, output=2.50),
     "claude-opus-5-5": ModelPrice(input=4.00, output=20.00),
     "claude-sonnet-5-5": ModelPrice(input=2.00, output=10.00),
     "claude-haiku-5-5": ModelPrice(input=0.10, output=0.50),
-    "gpt-4.1-mini": ModelPrice(input=0.40, output=1.60),
-    "gpt-4.1-nano": ModelPrice(input=0.10, output=0.40),
+    "gpt-6.2-sol": ModelPrice(input=2.00, output=10.00),
+    "gpt-6.1-terra": ModelPrice(input=1.00, output=5.00),
+    "gpt-6-luna": ModelPrice(input=0.10, output=0.50),
 }
 
 
@@ -51,9 +54,9 @@ class Settings(BaseSettings):
     max_output_tokens_chat: int = Field(default=1024, gt=0)
     max_output_tokens_quick: int = Field(default=2048, gt=0)
     request_timeout_seconds: float = Field(default=60.0, gt=0)
-    # Gemini 2.5 thinking tokens are billed as output and count against maxOutputTokens; 0
+    # Gemini thinking tokens are billed as output and count against maxOutputTokens; 0
     # disables thinking so replies are not truncated. "none" omits the field (required for
-    # models that cannot disable thinking, e.g. 2.5 Pro).
+    # models that cannot disable thinking, e.g. Pro-class models).
     gemini_thinking_budget: int | None = 0
     anthropic_effort: Literal["low", "medium", "high", "xhigh", "max"] | None = "low"
 
