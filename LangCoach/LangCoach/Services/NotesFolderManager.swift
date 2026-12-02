@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import Observation
 import SwiftData
@@ -13,14 +14,18 @@ import SwiftData
 @MainActor
 @Observable
 final class NotesFolderManager {
-    nonisolated private let container: ModelContainer
-    nonisolated private let coach: Coach
-    nonisolated private let googleAuth: GoogleAuth
+    private let container: ModelContainer
+    private let processor: NoteProcessor
+    private let googleAuth: GoogleAuth
 
     /// The currently linked folder, if any.
     private(set) var folderURL: URL? = nil
     private(set) var isSyncing = false
     private(set) var lastSyncDate: Date? = nil
+    /// What the most recent sync did, for the Sources panel ("2 new, 1 updated").
+    private(set) var lastSummary: String? = nil
+    /// Files in the folder that couldn't be imported on the last sync.
+    private(set) var lastFailures: [String] = []
 
     /// Display name of the linked folder (last path component).
     var folderName: String? { folderURL?.lastPathComponent }
@@ -33,9 +38,9 @@ final class NotesFolderManager {
 
     private static let bookmarkKey = "notesFolderBookmark"
 
-    nonisolated init(container: ModelContainer, coach: Coach, googleAuth: GoogleAuth) {
+    init(container: ModelContainer, processor: NoteProcessor, googleAuth: GoogleAuth) {
         self.container = container
-        self.coach = coach
+        self.processor = processor
         self.googleAuth = googleAuth
     }
 
@@ -131,7 +136,11 @@ final class NotesFolderManager {
         )
         let existing = (try? context.fetch(descriptor)) ?? []
         var byPath: [String: StudyDocument] = [:]
-        for doc in existing { byPath[doc.sourcePath] = doc }
+        var driveDocIDs: Set<String> = []
+        for doc in existing {
+            byPath[doc.sourcePath] = doc
+            if doc.isFromGoogleDrive { driveDocIDs.insert(String(doc.sourcePath.dropFirst(DriveSource.pathPrefix.count))) }
+        }
 
         // Cache of mirrored folders by their source directory path, so repeated
         // files in the same subdirectory reuse one NoteFolder.
@@ -142,37 +151,57 @@ final class NotesFolderManager {
         for f in (try? context.fetch(folderDescriptor)) ?? [] { folderByPath[f.sourcePath] = f }
 
         var touched: [StudyDocument] = []
-        for (url, modified) in files {
+        var added = 0, updated = 0
+        var failures: [String] = []
+        for (url, modified, created) in files {
             let path = url.path
+            // A `.gdoc` shortcut whose document Drive sync already imported
+            // would otherwise show up twice.
+            if byPath[path] == nil, let docID = DocumentImporter.googleDocId(at: url),
+               driveDocIDs.contains(docID) { continue }
             if let doc = byPath[path] {
+                if let created, doc.sourceCreated != created { doc.sourceCreated = created }
                 // Re-import only if the file changed since we last read it.
                 guard let modified, let stored = doc.sourceModified, modified > stored else { continue }
-                if let extracted = await extract(url, token: googleToken) {
+                do {
+                    let extracted = try await extract(url, token: googleToken)
                     doc.title = extracted.title
                     doc.text = extracted.text
                     doc.formattedData = extracted.formatted
                     doc.sourceModified = modified
                     touched.append(doc)
+                    updated += 1
+                } catch {
+                    failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
                 }
-            } else if let extracted = await extract(url, token: googleToken) {
-                let doc = StudyDocument(
-                    title: extracted.title,
-                    sourceFilename: url.lastPathComponent,
-                    text: extracted.text,
-                    formattedData: extracted.formatted,
-                    sourcePath: path,
-                    sourceModified: modified,
-                    // Mirror the on-disk subdirectory structure into NoteFolders.
-                    folder: folder(for: url, root: folderURL, cache: &folderByPath)
-                )
-                context.insert(doc)
-                touched.append(doc)
+            } else {
+                do {
+                    let extracted = try await extract(url, token: googleToken)
+                    let doc = StudyDocument(
+                        title: extracted.title,
+                        sourceFilename: url.lastPathComponent,
+                        text: extracted.text,
+                        formattedData: extracted.formatted,
+                        sourcePath: path,
+                        sourceModified: modified,
+                        sourceCreated: created,
+                        // Mirror the on-disk subdirectory structure into NoteFolders.
+                        folder: folder(for: url, root: folderURL, cache: &folderByPath)
+                    )
+                    context.insert(doc)
+                    touched.append(doc)
+                    added += 1
+                } catch {
+                    failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
+                }
             }
         }
-
+        lastFailures = failures
+        lastSummary = SyncSummary.describe(added: added, updated: updated, failed: failures.count)
         guard !touched.isEmpty else { return }
         try? context.save()
-        distill(touched)
+        // Changed notes need a fresh study memory, not just new ones.
+        processor.distill(touched, force: true)
     }
 
     /// Find-or-create the chain of `NoteFolder`s mirroring `fileURL`'s parent
@@ -203,45 +232,28 @@ final class NotesFolderManager {
     }
 
     /// Enumerate supported files in the folder tree with their modification dates.
-    private func scanFiles(in folderURL: URL) -> [(URL, Date?)] {
-        let keys: [URLResourceKey] = [.contentModificationDateKey, .isRegularFileKey]
+    private func scanFiles(in folderURL: URL) -> [(URL, Date?, Date?)] {
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .creationDateKey, .isRegularFileKey]
         guard let enumerator = FileManager.default.enumerator(
             at: folderURL,
             includingPropertiesForKeys: keys,
             options: [.skipsHiddenFiles, .skipsPackageDescendants]
         ) else { return [] }
 
-        var result: [(URL, Date?)] = []
+        var result: [(URL, Date?, Date?)] = []
         for case let url as URL in enumerator {
             guard DocumentImporter.allowedExtensions.contains(url.pathExtension.lowercased()) else { continue }
             let values = try? url.resourceValues(forKeys: Set(keys))
             if values?.isRegularFile == false { continue }
-            result.append((url, values?.contentModificationDate))
+            result.append((url, values?.contentModificationDate, values?.creationDate))
         }
         return result
     }
 
-    private func extract(_ url: URL, token: String?) async -> (title: String, text: String, formatted: Data?)? {
+    private func extract(_ url: URL, token: String?) async throws -> (title: String, text: String, formatted: Data?) {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        return try? await DocumentImporter.load(from: url, googleToken: token)
-    }
-
-    /// Distill newly imported / changed notes into study memory, mirroring the
-    /// behavior of a manual import.
-    private func distill(_ docs: [StudyDocument]) {
-        guard coach.isReady else { return }
-        for doc in docs {
-            // Prefer bold-annotated text so emphasized items are prioritized.
-            let text = doc.formattedData.flatMap { DocumentImporter.boldAnnotatedText(fromRTF: $0) } ?? doc.text
-            Task { [weak self] in
-                guard let self else { return }
-                let memory = try? await self.coach.distillNotes(text)
-                if let memory, !memory.isEmpty {
-                    doc.studyMemory = memory
-                    try? self.context.save()
-                }
-            }
-        }
+        return try await DocumentImporter.load(from: url, googleToken: token)
     }
 }
+#endif

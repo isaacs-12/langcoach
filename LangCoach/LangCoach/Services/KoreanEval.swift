@@ -351,7 +351,7 @@ struct EvalRun: Identifiable, Codable {
     }
 
     var title: String {
-        provider == LLMProviderKind.apple.displayName || model == quickModel
+        provider == LLMProviderKind.onDevice.displayName || model == quickModel
             ? "\(provider) · \(model)"
             : "\(provider) · \(model) / \(quickModel)"
     }

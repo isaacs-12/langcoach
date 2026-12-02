@@ -1,7 +1,23 @@
 import Foundation
-import AppKit
 import PDFKit
 import UniformTypeIdentifiers
+#if canImport(AppKit)
+import AppKit
+typealias PlatformFont = NSFont
+#else
+import UIKit
+typealias PlatformFont = UIFont
+#endif
+
+extension PlatformFont {
+    var isBoldFace: Bool {
+        #if canImport(AppKit)
+        return fontDescriptor.symbolicTraits.contains(.bold)
+        #else
+        return fontDescriptor.symbolicTraits.contains(.traitBold)
+        #endif
+    }
+}
 
 /// Extracts text — and, where the source carries it, formatting — from files the
 /// user imports. Google Docs can be exported to any of these formats (File ▸
@@ -36,6 +52,7 @@ enum DocumentImporter {
     enum ImportError: LocalizedError {
         case unsupported(String)
         case unreadable(String)
+        case legacyWordFormat(String)
         case googleDocUnshared(String)
         case googleDocFetchFailed(String, String)
 
@@ -43,8 +60,10 @@ enum DocumentImporter {
             switch self {
             case .unsupported(let ext): return "Unsupported file type: .\(ext)"
             case .unreadable(let name): return "Could not read text from \(name)"
+            case .legacyWordFormat(let name):
+                return "“\(name)” is an old-style .doc file, which can only be imported on a Mac. Save it as .docx or PDF and try again."
             case .googleDocUnshared(let name):
-                return "“\(name)” is a private Google Doc, so its text isn't stored on your Mac — the .gdoc file is just a link. Sign in to Google to import private docs, or in Drive set “Anyone with the link” to Viewer and re-import."
+                return "“\(name)” is a private Google Doc, so its text isn't stored on this device — the .gdoc file is just a link. Connect Google Drive in the Library to import private docs."
             case .googleDocFetchFailed(let name, let detail):
                 return "Couldn't fetch “\(name)” from Google Drive — \(detail)"
             }
@@ -89,9 +108,19 @@ enum DocumentImporter {
         case "rtf", "rtfd":
             (text, formatted) = try readAttributed(url, type: .rtf)
         case "docx":
+            #if os(macOS)
             (text, formatted) = try readDocx(url)
+            #else
+            // UIKit has no Word importer, so read the .docx (a zip of XML) directly.
+            let attributed = try DocxReader.read(url)
+            (text, formatted) = (attributed.string, rtf(from: attributed))
+            #endif
         case "doc":
+            #if os(macOS)
             (text, formatted) = try readAttributed(url, type: .docFormat)
+            #else
+            throw ImportError.legacyWordFormat(url.lastPathComponent)
+            #endif
         case "html", "htm":
             (text, formatted) = try readAttributed(url, type: .html)
         default:
@@ -126,6 +155,12 @@ enum DocumentImporter {
             return try await exportViaDriveAPI(docId: docId, title: title, token: token)
         }
         return try await exportViaPublicLink(docId: docId, title: title)
+    }
+
+    /// The Google Docs id inside a `.gdoc` shortcut file, if `url` is one.
+    static func googleDocId(at url: URL) -> String? {
+        guard url.pathExtension.lowercased() == "gdoc", let stub = try? Data(contentsOf: url) else { return nil }
+        return googleDocId(from: stub)
     }
 
     /// Authenticated export through the Drive API — works for any doc the signed-in
@@ -184,7 +219,25 @@ enum DocumentImporter {
         return try parseGoogleHTML(data, title: title)
     }
 
-    private static func parseGoogleHTML(_ data: Data, title: String) throws -> (title: String, text: String, formatted: Data?) {
+    /// Imports a file's bytes that were fetched from somewhere other than disk
+    /// (e.g. downloaded from Google Drive), dispatching on `ext` like `extract`.
+    @MainActor
+    static func load(data: Data, fileExtension ext: String, title: String) throws -> (title: String, text: String, formatted: Data?) {
+        if ext == "html" || ext == "htm" { return try parseGoogleHTML(data, title: title) }
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("import-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("note.\(ext)")
+        try data.write(to: file)
+        let result = try extract(from: file)
+        return (title, result.text, result.formatted)
+    }
+
+    /// Parses exported Google Docs HTML. Must run on the main thread (the HTML
+    /// importer uses WebKit internally).
+    @MainActor
+    static func parseGoogleHTML(_ data: Data, title: String) throws -> (title: String, text: String, formatted: Data?) {
         let (text, formatted) = try attributed(from: data, type: .html)
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { throw ImportError.unreadable(title) }
@@ -220,7 +273,7 @@ enum DocumentImporter {
         var sawBold = false
         attr.enumerateAttribute(.font, in: NSRange(location: 0, length: attr.length)) { value, range, _ in
             let piece = whole.substring(with: range)
-            if let font = value as? NSFont, font.fontDescriptor.symbolicTraits.contains(.bold) {
+            if let font = value as? PlatformFont, font.isBoldFace {
                 out += wrapBold(piece)
                 sawBold = true
             } else {
@@ -260,12 +313,7 @@ enum DocumentImporter {
         return pages.joined(separator: "\n\n")
     }
 
-    /// Reads an attributed document and returns both its plain text and an RTF
-    /// serialization of its formatting.
-    private static func readAttributed(_ url: URL, type: NSAttributedString.DocumentType) throws -> (String, Data?) {
-        try attributed(from: try Data(contentsOf: url), type: type)
-    }
-
+    #if os(macOS)
     /// .docx needs a second pass: AppKit drops bold on runs whose font has no
     /// bold face (Google Docs' Korean runs), so `DocxBold` restores it.
     private static func readDocx(_ url: URL) throws -> (String, Data?) {
@@ -274,6 +322,13 @@ enum DocumentImporter {
         let attr = NSMutableAttributedString(attributedString: try NSAttributedString(data: data, options: options, documentAttributes: nil))
         DocxBold.restore(in: attr, docx: data)
         return (attr.string, rtf(from: attr))
+    }
+    #endif
+
+    /// Reads an attributed document and returns both its plain text and an RTF
+    /// serialization of its formatting.
+    private static func readAttributed(_ url: URL, type: NSAttributedString.DocumentType) throws -> (String, Data?) {
+        try attributed(from: try Data(contentsOf: url), type: type)
     }
 
     /// Parses `data` of the given document type into plain text plus an RTF
@@ -285,7 +340,7 @@ enum DocumentImporter {
     }
 
     /// Serializes an attributed string to RTF data (nil on failure / empty).
-    private static func rtf(from attr: NSAttributedString) -> Data? {
+    static func rtf(from attr: NSAttributedString) -> Data? {
         guard attr.length > 0 else { return nil }
         return try? attr.data(
             from: NSRange(location: 0, length: attr.length),

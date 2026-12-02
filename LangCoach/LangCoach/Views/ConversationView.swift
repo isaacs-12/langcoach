@@ -1,5 +1,20 @@
-import SwiftUI
 import SwiftData
+import SwiftUI
+
+enum ConversationLevel: String, CaseIterable, Identifiable {
+    case beginner, intermediate, advanced
+
+    var id: String { rawValue }
+    var label: String { rawValue.capitalized }
+
+    var guidance: String {
+        switch self {
+        case .beginner: return "Use very simple words and short sentences. Mostly present tense."
+        case .intermediate: return "Use everyday vocabulary and a natural mix of tenses and connectors."
+        case .advanced: return "Text naturally as you would with a native, using idioms and varied grammar."
+        }
+    }
+}
 
 struct ConversationView: View {
     /// When set, this is a TARGETED lesson-review session locked to one note: the
@@ -7,48 +22,43 @@ struct ConversationView: View {
     /// drill the lesson's grammar structures. Nil = the normal free-form practice.
     var lesson: StudyDocument? = nil
 
+    @Environment(\.modelContext) private var context
     @Environment(Coach.self) private var coach
     @Query(sort: \StudyDocument.importedAt, order: .reverse) private var documents: [StudyDocument]
+    /// Notes for the pickers and the default context: most recent lesson first.
+    private var lessons: [StudyDocument] { StudyDocument.newestFirst(documents) }
+    @Query(sort: \ChatSession.updatedAt, order: .reverse) private var savedChats: [ChatSession]
 
-    @State private var level: Level = .beginner
+    @AppStorage("conversation.level") private var level: ConversationLevel = .beginner
+    @AppStorage("conversation.showTranslations") private var showTranslations = false
     @State private var topic: String = ""
     @State private var useNotes = false
     @State private var sourceDoc: StudyDocument?
+
+    /// The saved chat being continued; nil while on the setup screen.
+    @State private var session: ChatSession?
     @State private var messages: [ChatTurn] = []
-    /// Clean history sent to the model (Korean text only).
-    @State private var apiHistory: [ChatMessage] = []
     @State private var draft: String = ""
     @State private var sending = false
     @State private var errorText: String?
-    @State private var showTranslations = false
+    @FocusState private var composerFocused: Bool
 
-    enum Level: String, CaseIterable, Identifiable {
-        case beginner, intermediate, advanced
-        var id: String { rawValue }
-        var label: String { rawValue.capitalized }
-        var guidance: String {
-            switch self {
-            case .beginner: return "Use very simple words and short sentences. Mostly present tense."
-            case .intermediate: return "Use everyday vocabulary and a natural mix of tenses and connectors."
-            case .advanced: return "Text naturally as you would with a native, using idioms and varied grammar."
-            }
-        }
-    }
+    /// How many recent turns are sent to the model. Bounds the cost of a long
+    /// chat: without it every message re-sends the entire history.
+    private static let historyWindow = 24
 
     var body: some View {
         VStack(spacing: 0) {
-            if !coach.isReady {
-                APIKeyMissingBanner()
-            }
-            if messages.isEmpty {
+            AIStatusBanner()
+            if session == nil {
                 setupCard
             } else {
                 transcript
+                composer
             }
-            composer
         }
         .background(PracticeBackground())
-        .navigationTitle("Conversation")
+        .navigationTitle(lesson == nil ? "Conversation" : "Review")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Toggle(isOn: $showTranslations) {
@@ -57,18 +67,28 @@ struct ConversationView: View {
                 .toggleStyle(.button)
                 .help("Show English translations of the coach's replies")
             }
-            ToolbarItem(placement: .automatic) {
-                Button(role: .destructive) {
-                    resetConversation()
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    leaveChat()
                 } label: {
-                    Label("Restart", systemImage: "arrow.counterclockwise")
+                    Label("New chat", systemImage: "square.and.pencil")
                 }
-                .disabled(messages.isEmpty)
+                .disabled(session == nil)
+                .help("Finish this chat (it stays in Recent chats) and start another")
             }
         }
     }
 
     // MARK: - Setup
+
+    /// Saved chats relevant here: this lesson's reviews, or all free-form chats.
+    private var recentChats: [ChatSession] {
+        let relevant = savedChats.filter { chat in
+            if let lesson { return chat.isLessonReview && chat.document === lesson }
+            return !chat.isLessonReview
+        }
+        return Array(relevant.prefix(6))
+    }
 
     private var setupCard: some View {
         ScrollView {
@@ -90,18 +110,13 @@ struct ConversationView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     VStack(alignment: .leading, spacing: 8) {
                         FieldLabel(text: "Level")
-                        PillPicker(items: Level.allCases, selection: $level) { $0.label }
+                        PillPicker(items: ConversationLevel.allCases, selection: $level) { $0.label }
                     }
-
                     VStack(alignment: .leading, spacing: 8) {
                         FieldLabel(text: "Topic")
                         TextField("Optional — e.g. ordering coffee", text: $topic)
-                            .textFieldStyle(.plain)
-                            .padding(.vertical, 10).padding(.horizontal, 13)
-                            .background(.background.secondary, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.primary.opacity(0.07)))
+                            .softField()
                     }
-
                     if lesson != nil {
                         // Locked to one lesson: no note picker, just the theme
                         // suggestions so the student can steer within the lesson.
@@ -116,11 +131,10 @@ struct ConversationView: View {
                             }
                             .toggleStyle(.switch)
                             .tint(Theme.accent)
-
                             if useNotes {
                                 Picker("Note", selection: $sourceDoc) {
                                     Text("Most recent note").tag(Optional<StudyDocument>.none)
-                                    ForEach(documents) { Text($0.title).tag(Optional($0)) }
+                                    ForEach(lessons) { Text($0.title).tag(Optional($0)) }
                                 }
                                 .labelsHidden()
                                 if !activeThemes.isEmpty {
@@ -134,19 +148,67 @@ struct ConversationView: View {
                 .cardSurface()
                 .frame(maxWidth: 440)
 
-                Button {
-                    startConversation()
-                } label: {
-                    Label("Start chatting", systemImage: "sparkles")
+                VStack(spacing: 8) {
+                    Button {
+                        startConversation()
+                    } label: {
+                        if sending {
+                            ProgressView().controlSize(.small).tint(.white)
+                        } else {
+                            Label("Start chatting", systemImage: "sparkles")
+                        }
+                    }
+                    .buttonStyle(.primary)
+                    .disabled(!coach.canUseAI || sending)
+                    if let errorText {
+                        Text(errorText).font(.caption).foregroundStyle(Theme.danger)
+                            .multilineTextAlignment(.center)
+                    }
                 }
-                .buttonStyle(.primary)
                 .frame(maxWidth: 440)
-                .disabled(!coach.isReady || sending)
+
+                if !recentChats.isEmpty { recentChatsList }
             }
-            .padding(.vertical, 40)
-            .padding(.horizontal, 24)
+            .padding(.vertical, 32)
+            .padding(.horizontal, 20)
             .frame(maxWidth: .infinity)
         }
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    private var recentChatsList: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            FieldLabel(text: "Recent chats — pick up where you left off")
+            ForEach(recentChats) { chat in
+                Button {
+                    resume(chat)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "bubble.left.fill").foregroundStyle(Theme.accent)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(chat.title).font(.subheadline.weight(.medium)).lineLimit(1)
+                            Text(chat.lastLine).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer(minLength: 8)
+                        Text(chat.updatedAt.formatted(.relative(presentation: .named)))
+                            .font(.caption2).foregroundStyle(.tertiary)
+                    }
+                    .padding(.vertical, 9).padding(.horizontal, 12)
+                    .background(.background.secondary, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .contextMenu {
+                    Button(role: .destructive) {
+                        context.delete(chat)
+                        try? context.save()
+                    } label: {
+                        Label("Delete chat", systemImage: "trash")
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: 440)
     }
 
     // MARK: - Transcript
@@ -165,6 +227,8 @@ struct ConversationView: View {
                 }
                 .padding()
             }
+            .scrollDismissesKeyboard(.interactively)
+            .onAppear { proxy.scrollTo(messages.last?.id, anchor: .bottom) }
             .onChange(of: messages.count) { _, _ in
                 withAnimation { proxy.scrollTo(messages.last?.id, anchor: .bottom) }
             }
@@ -179,16 +243,22 @@ struct ConversationView: View {
     private var composer: some View {
         VStack(spacing: 6) {
             if let errorText {
-                Text(errorText).font(.caption).foregroundStyle(Theme.danger)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(alignment: .firstTextBaseline) {
+                    Text(errorText).font(.caption).foregroundStyle(Theme.danger)
+                    Spacer(minLength: 8)
+                    if messages.last?.role == .me, !sending {
+                        Button("Retry") { requestReply() }
+                            .font(.caption.weight(.semibold))
+                            .buttonStyle(.borderless)
+                    }
+                }
             }
             HStack(alignment: .bottom, spacing: 10) {
                 TextField("한국어로 입력하세요…", text: $draft, axis: .vertical)
-                    .textFieldStyle(.plain)
                     .lineLimit(1...5)
-                    .padding(.vertical, 10).padding(.horizontal, 15)
-                    .background(.background.secondary, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.primary.opacity(0.07)))
+                    .softField(corner: 18)
+                    .answerInput()
+                    .focused($composerFocused)
                     .onSubmit { send() }
                 Button {
                     send()
@@ -202,36 +272,35 @@ struct ConversationView: View {
                 .disabled(!canSend)
                 .animation(.easeOut(duration: 0.15), value: canSend)
                 .keyboardShortcut(.return, modifiers: .command)
+                .accessibilityLabel("Send")
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
+        .padding(.horizontal, 16).padding(.vertical, 10)
         .background(.bar)
         .overlay(alignment: .top) { Divider() }
-        .disabled(messages.isEmpty && !sending)
-        .opacity(messages.isEmpty ? 0.5 : 1)
     }
 
     private var canSend: Bool {
-        coach.isReady && !sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        coach.canUseAI && !sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     // MARK: - System prompt
 
-    private func systemPrompt() -> String {
-        var p = Self.basePrompt(level: level)
-        if !topic.trimmingCharacters(in: .whitespaces).isEmpty {
-            p += "\n\nToday's topic/scenario: \(topic)."
-        }
-        return withNotesContext(p)
+    private func systemPrompt(for session: ChatSession) -> String {
+        systemPrompt(level: ConversationLevel(rawValue: session.level) ?? .beginner,
+                     topic: session.topic,
+                     lessonContext: session.document?.practiceContext,
+                     isLessonReview: session.isLessonReview)
     }
 
-    /// The core texting-partner prompt, shared with the Korean quality check so
-    /// the eval exercises exactly what users get.
-    static func basePrompt(level: Level) -> String {
+    /// The core texting-partner prompt, shared with the Korean check so the
+    /// eval exercises exactly what users get.
+    static func basePrompt(level: ConversationLevel) -> String {
         """
         You are 코치, a warm, patient Korean texting partner for a language learner. \
         You are chatting over text messages, so write like a friend texting: short, \
         casual, natural. Level: \(level.rawValue). \(level.guidance)
+
         Keep each text reply concise (1-3 short sentences) and always keep the \
         conversation going by asking a question or inviting a response.
 
@@ -251,10 +320,15 @@ struct ConversationView: View {
         """
     }
 
-    private func withNotesContext(_ base: String) -> String {
-        var p = base
-        if let context = notesContext() {
-            if lesson != nil {
+    private func systemPrompt(
+        level: ConversationLevel, topic: String, lessonContext: String?, isLessonReview: Bool
+    ) -> String {
+        var p = Self.basePrompt(level: level)
+        if !topic.trimmingCharacters(in: .whitespaces).isEmpty {
+            p += "\n\nToday's topic/scenario: \(topic)."
+        }
+        if let context = lessonContext {
+            if isLessonReview {
                 // Targeted review: drill the lesson's grammar hard. Topics can roam,
                 // but the grammar structures should recur across most replies.
                 p += """
@@ -287,13 +361,16 @@ struct ConversationView: View {
         return p
     }
 
+    /// The note feeding a new chat: the locked review lesson when present,
+    /// otherwise whichever note the user opted into (if any).
+    private var contextDocument: StudyDocument? {
+        if let lesson { return lesson }
+        return useNotes ? (sourceDoc ?? lessons.first) : nil
+    }
+
     /// Themes of the note currently feeding the chat — the tappable topic
     /// suggestions. Empty until the note has a distilled memory with a THEMES line.
-    private var activeThemes: [String] {
-        if let lesson { return lesson.themes }
-        guard useNotes, let doc = sourceDoc ?? documents.first else { return [] }
-        return doc.themes
-    }
+    private var activeThemes: [String] { contextDocument?.themes ?? [] }
 
     /// Tappable chips of the lesson's themes, plus a "surprise me" that rotates
     /// through them — so the same lesson topics can be practiced over and over.
@@ -303,10 +380,13 @@ struct ConversationView: View {
                 .font(.caption).foregroundStyle(.secondary)
             FlowLayout(spacing: 8) {
                 ForEach(activeThemes, id: \.self) { theme in
-                    Button { toggleTheme(theme) } label: { Text(theme) }
+                    Button { topic = (topic == theme) ? "" : theme } label: { Text(theme) }
                         .buttonStyle(ChipStyle(selected: topic == theme))
                 }
-                Button { rotateTheme() } label: {
+                Button {
+                    let pool = activeThemes.filter { $0 != topic }
+                    topic = (pool.isEmpty ? activeThemes : pool).randomElement() ?? topic
+                } label: {
                     Label("Surprise me", systemImage: "dice")
                 }
                 .buttonStyle(ChipStyle(selected: false))
@@ -315,150 +395,96 @@ struct ConversationView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// Set this theme as the topic, or clear it if it's already selected.
-    private func toggleTheme(_ theme: String) {
-        topic = (topic == theme) ? "" : theme
-    }
-
-    /// Pick a lesson theme at random, preferring one different from the current
-    /// topic so repeated taps keep cycling through the lesson.
-    private func rotateTheme() {
-        let pool = activeThemes.filter { $0 != topic }
-        topic = (pool.isEmpty ? activeThemes : pool).randomElement() ?? topic
-    }
-
-    /// The distilled study memory to steer the chat: the locked review lesson when
-    /// present, otherwise whichever note the user opted into (if any).
-    private func notesContext() -> String? {
-        let doc: StudyDocument?
-        if let lesson { doc = lesson }
-        else if useNotes { doc = sourceDoc ?? documents.first }
-        else { doc = nil }
-        guard let doc else { return nil }
-        let memory = doc.studyMemory.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !memory.isEmpty { return memory }
-        // Fall back to a trimmed slice of raw text if no memory has been distilled yet.
-        let raw = doc.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return raw.isEmpty ? nil : String(raw.prefix(2000))
-    }
-
     // MARK: - Actions
 
     private func startConversation() {
         errorText = nil
         sending = true
-        // Kick off with an opening line from the coach.
+        let trimmedTopic = topic.trimmingCharacters(in: .whitespacesAndNewlines)
+        let document = contextDocument
+        let title = !trimmedTopic.isEmpty ? trimmedTopic
+            : (document?.title ?? "Chat · \(Date().formatted(date: .abbreviated, time: .shortened))")
+        let chosenLevel = level
+        let isReview = lesson != nil
+        let prompt = systemPrompt(level: chosenLevel, topic: trimmedTopic,
+                                  lessonContext: document?.practiceContext, isLessonReview: isReview)
+        // The opener is an instruction, not part of the visible transcript.
         let opener = ChatMessage(role: .user, content: "(Start the conversation in Korean. Greet me and ask an opening question.)")
         Task {
             do {
-                let raw = try await coach.reply(system: systemPrompt(), messages: [opener])
+                let raw = try await coach.reply(system: prompt, messages: [opener])
                 let parsed = ConversationReply.parse(raw)
-                await MainActor.run {
-                    messages.append(ChatTurn(role: .coach, text: parsed.reply, translation: parsed.translation))
-                    apiHistory = [ChatMessage(role: .assistant, content: parsed.reply)]
-                    sending = false
-                }
+                // Saved only once the coach has actually replied, so a failed
+                // start doesn't leave an empty chat behind.
+                let newSession = ChatSession(title: title, level: chosenLevel.rawValue, topic: trimmedTopic,
+                                             document: nil, isLessonReview: isReview)
+                context.insert(newSession)
+                newSession.document = document
+                messages = [ChatTurn(role: .coach, text: parsed.reply, translation: parsed.translation)]
+                newSession.turns = messages
+                try? context.save()
+                session = newSession
+                sending = false
+                composerFocused = true
             } catch {
-                await MainActor.run { errorText = error.localizedDescription; sending = false }
+                errorText = error.localizedDescription
+                sending = false
             }
         }
+    }
+
+    private func resume(_ chat: ChatSession) {
+        errorText = nil
+        messages = chat.turns
+        session = chat
     }
 
     private func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !sending, coach.isReady else { return }
-        errorText = nil
+        guard !text.isEmpty, !sending, coach.canUseAI, let session else { return }
         draft = ""
-        let userTurn = ChatTurn(role: .me, text: text)
-        messages.append(userTurn)
-        apiHistory.append(ChatMessage(role: .user, content: text))
-        sending = true
+        messages.append(ChatTurn(role: .me, text: text))
+        session.turns = messages
+        try? context.save()
+        StudyActivity.record(.message, in: context)
+        requestReply()
+    }
 
-        let history = apiHistory
+    /// Asks the coach to respond to the transcript as it stands (also the
+    /// "Retry" path after a failed send).
+    private func requestReply() {
+        guard let session, !sending else { return }
+        errorText = nil
+        sending = true
+        // Clean history for the model: Korean text only, most recent turns.
+        let history = messages.suffix(Self.historyWindow).map {
+            ChatMessage(role: $0.role == .coach ? .assistant : .user, content: $0.text)
+        }
+        let prompt = systemPrompt(for: session)
         Task {
             do {
-                let raw = try await coach.reply(system: systemPrompt(), messages: history)
+                let raw = try await coach.reply(system: prompt, messages: Array(history))
                 let parsed = ConversationReply.parse(raw)
-                await MainActor.run {
-                    // Attach correction to the user's message.
-                    if parsed.hasErrors, let idx = messages.lastIndex(where: { $0.role == .me }) {
-                        messages[idx].correction = CorrectionInfo(corrected: parsed.correction, note: parsed.note)
-                    }
-                    messages.append(ChatTurn(role: .coach, text: parsed.reply, translation: parsed.translation))
-                    apiHistory.append(ChatMessage(role: .assistant, content: parsed.reply))
-                    sending = false
+                // Attach the correction to the user's message it refers to.
+                if parsed.hasErrors, let idx = messages.lastIndex(where: { $0.role == .me }) {
+                    messages[idx].correction = CorrectionInfo(corrected: parsed.correction, note: parsed.note)
                 }
+                messages.append(ChatTurn(role: .coach, text: parsed.reply, translation: parsed.translation))
+                session.turns = messages
+                try? context.save()
+                sending = false
             } catch {
-                await MainActor.run { errorText = error.localizedDescription; sending = false }
+                errorText = error.localizedDescription
+                sending = false
             }
         }
     }
 
-    private func resetConversation() {
+    /// Back to the setup screen. The chat stays saved under Recent chats.
+    private func leaveChat() {
+        session = nil
         messages = []
-        apiHistory = []
         errorText = nil
         draft = ""
     }
 }
-
-// MARK: - Models
-
-struct ChatTurn: Identifiable {
-    enum Speaker { case me, coach }
-    let id = UUID()
-    var role: Speaker
-    var text: String
-    var translation: String? = nil
-    var correction: CorrectionInfo? = nil
-}
-
-struct CorrectionInfo {
-    var corrected: String
-    var note: String
-}
-
-struct ConversationReply {
-    var reply: String
-    var translation: String
-    var hasErrors: Bool
-    var correction: String
-    var note: String
-
-    static func parse(_ raw: String) -> ConversationReply {
-        let cleaned = Coach.stripFences(raw)
-        if let data = cleaned.data(using: .utf8),
-           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            return ConversationReply(
-                reply: (obj["reply"] as? String) ?? cleaned,
-                translation: (obj["translation"] as? String) ?? "",
-                hasErrors: (obj["hasErrors"] as? Bool) ?? false,
-                correction: (obj["correction"] as? String) ?? "",
-                note: (obj["note"] as? String) ?? ""
-            )
-        }
-        // Fallback: treat the whole thing as the reply.
-        return ConversationReply(reply: raw, translation: "", hasErrors: false, correction: "", note: "")
-    }
-}
-
-// MARK: - Theme chips
-
-/// A pill-shaped chip button. Filled with the accent when selected.
-private struct ChipStyle: ButtonStyle {
-    var selected: Bool
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.caption.weight(.medium))
-            .lineLimit(1)
-            .padding(.vertical, 5)
-            .padding(.horizontal, 12)
-            .background(
-                selected ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.primary.opacity(0.07)),
-                in: Capsule()
-            )
-            .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-            .opacity(configuration.isPressed ? 0.7 : 1)
-    }
-}
-

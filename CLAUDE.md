@@ -4,59 +4,89 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Lang Coach is a **local-first macOS (SwiftUI) Korean study app**. Class notes are imported and stored on-device; the only network calls are AI requests to a user-chosen LLM provider. The Xcode project lives in the nested `LangCoach/` directory (so the project file is `LangCoach/LangCoach.xcodeproj`).
+Lang Coach is a **local-first Korean study app for macOS, iPhone and iPad** (one SwiftUI multiplatform target). Class notes are imported and stored on-device, mirrored between the user's devices through their private iCloud, and practiced through flashcards, drills, texting-style conversation and translation. A large part of the app deliberately works **offline**; AI requests go to a user-chosen provider.
 
-## Build & run
+Repository layout:
+
+- `LangCoach/LangCoach.xcodeproj` — the Xcode project (nested one level down). The target uses a file-system-synchronized group, so **any file added under `LangCoach/LangCoach/` is compiled/bundled automatically** — no pbxproj edit needed.
+- `LangCoach/LangCoach/Core/` — pure Foundation logic, also compiled by the root `Package.swift` for `swift test`.
+- `LangCoach/Config/Info.plist` — extra Info.plist keys; kept *outside* the synchronized folder so it isn't bundled as a resource.
+- `server/` — "Lang Coach Cloud", a Python (FastAPI) budget-capped AI proxy. Self-contained; see `server/README.md`.
+- `docs/SETUP.md` — one-time account setup: signing, iCloud/CloudKit, TestFlight, Google OAuth, deploying the proxy.
+
+## Build, run, test
 
 ```bash
-# Build (Debug, unsigned — matches the allowed dev workflow)
-cd LangCoach && xcodebuild -project LangCoach.xcodeproj -scheme LangCoach \
-  -configuration Debug -destination 'platform=macOS' build \
-  CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO
-
-# Run the built app
-open ~/Library/Developer/Xcode/DerivedData/LangCoach-*/Build/Products/Debug/LangCoach.app
+make run          # build macOS Debug (unsigned) and launch
+make build-ios    # compile for the iOS Simulator (unsigned)
+make test         # swift test — Core unit tests, no Xcode project involved (works on Linux too)
+make test-server  # ruff + mypy + pytest for server/
+make run-signed   # signed Debug, iCloud *Development* (team ID read from the Developer ID cert)
+make install-mac  # Developer ID build, iCloud *Production*, installed in /Applications (no publish)
+make testflight   # archive + upload the iOS app (DRY_RUN=1: export only)
+make cloudkit-schema  # create every record type in CloudKit Development before a Production deploy
 ```
 
-There is **no test target** and no linter configured — verification is by building and running the app.
+Unsigned builds carry no entitlements, so they run local-only (no iCloud sync) — that is expected, not a bug. Each build flavour keeps its own library file (`Persistence.storeURL`): unsandboxed builds must never use the shared `~/Library/Application Support/default.store` (other system processes use it — one wiped a library), and Development-environment builds use `Development.store` so they never mix records into the Production library. Don't commit `DEVELOPMENT_TEAM`; the make targets pass it.
+
+**There is no UI test target.** Verification is: `make test` for logic, building **both** platforms, and running the app. CI (`.github/workflows/ci.yml`) builds macOS + iOS, runs the Core tests and the server suite, and publishes compiler diagnostics as a "Diagnostics (platform)" check run via `scripts/ci-xcodebuild.sh`.
+
+When changing shared views, always build both platforms: most compile errors come from APIs that exist on only one (see *Cross-platform rules*).
 
 ## Releases & updates
 
-- `make release` (wrapping [scripts/release.sh](scripts/release.sh)) cuts a real release: signed with a Developer ID Application identity, notarized + stapled via `notarytool` (keychain profile `langcoach-notary`), tagged `vX.Y.Z`, pushed, and published as a GitHub release with `LangCoach.zip` attached. With no `VERSION=` arg it bumps the last version component of the newest tag; `make release VERSION=1.0.0` sets it explicitly. `MARKETING_VERSION`/`CURRENT_PROJECT_VERSION` are injected at build time from the tag/commit count — the pbxproj value only matters for dev builds.
-- **In-app updates** ([UpdateChecker.swift](LangCoach/LangCoach/Services/UpdateChecker.swift)) hit the GitHub `releases/latest` API once a day (and on demand via the app menu), compare the tag against `CFBundleShortVersionString`, and drive [UpdateSheetView.swift](LangCoach/LangCoach/Views/UpdateSheetView.swift). Install = download zip → `ditto` unzip → swap the bundle in place (an `NSOpenPanel` grant of the install folder covers the sandbox) → relaunch. The release asset **must** be named `LangCoach.zip` — both the updater and the README download link depend on it.
+- **macOS**: `make release` (wrapping [scripts/release.sh](scripts/release.sh)) archives and exports with a Developer ID identity + provisioning profile (needed for the iCloud entitlement), notarizes + staples via `notarytool` (keychain profile `langcoach-notary`), tags `vX.Y.Z`, pushes, and publishes a GitHub release with `LangCoach.zip`. `MARKETING_VERSION`/`CURRENT_PROJECT_VERSION` are injected from the tag/commit count.
+- **In-app updates (macOS only)** ([UpdateChecker.swift](LangCoach/LangCoach/Services/UpdateChecker.swift)) hit the GitHub `releases/latest` API daily, compare against `CFBundleShortVersionString`, and drive [UpdateSheetView.swift](LangCoach/LangCoach/Views/UpdateSheetView.swift). The release asset **must** be named `LangCoach.zip` — the updater and the README link depend on it.
+- **iOS** ships through TestFlight (archive in Xcode); see `docs/SETUP.md`.
 
 ## Architecture
 
-**`Coach` is the center of gravity.** It's an `@Observable` class created once at the App level ([LangCoachApp.swift](LangCoach/LangCoach/LangCoachApp.swift)) and injected via `.environment(coach)` into **both** the `WindowGroup` and the `Settings` scene. This dual injection is load-bearing: `Settings` is a separate scene tree, so omitting it from there makes `@Environment(Coach.self)` crash when Settings opens. Views read it with `@Environment(Coach.self)`; never create a second `Coach()` instance (it would desync key/model state across scenes).
+**`AppServices` owns every long-lived object** ([LangCoachApp.swift](LangCoach/LangCoach/LangCoachApp.swift)): the `ModelContainer`, `Coach`, `Connectivity`, `SyncMonitor`, `NoteProcessor`, `GoogleAuth`, `DriveSync`, `AppNavigator` (and on macOS `NotesFolderManager`, `UpdateChecker`). Every scene injects them with the single `.appServices(services)` modifier. This is load-bearing: `Settings` and the auxiliary windows are separate scene trees, and a missing `@Environment(X.self)` object there crashes at runtime. **Add a new service in `AppServices` and in `appServices(_:)`, never per-scene, and never create a second instance.**
 
-**Two-tier model routing for cost control.** `Coach` holds two model settings:
-- `model` (chat model) — used by `reply()`/`complete()` for **conversation only**.
-- `quickModel` — used by `quickComplete()` for grading, sentence generation, vocab extraction, and note distillation.
+**`Coach` routes every AI request** ([Coach.swift](LangCoach/LangCoach/Services/Coach.swift)). `Coach.readiness` is the single source of truth: `.ready` (cloud provider configured and online), `.onDevice` (Apple's on-device model will answer), `.offline`, `.notConfigured`. Views gate on `coach.canUseAI`; background generation (distilling, sentence packs) gates on `coach.canUseCloudAI` because the on-device model is too small for those jobs. All calls go through `Coach.run`, which retries transient failures and falls back to the on-device model if the network turns out to be gone.
 
-When adding an LLM-backed feature, deliberately choose `complete` vs `quickComplete` based on whether output quality or cost dominates. Per-provider defaults (`defaultModel`, `defaultQuickModel`, `suggestedModels`) live in `LLMProviderKind` ([LLMProvider.swift](LangCoach/LangCoach/Services/LLM/LLMProvider.swift)).
+**Two-tier model routing for cost control.** `ModelTier.chat` (`reply`/`complete`) is for **conversation only**; `ModelTier.quick` (`quickComplete`) is for grading, sentence generation, vocab extraction and note distillation. When adding an LLM-backed feature, deliberately choose based on whether output quality or cost dominates. Per-provider defaults live in `LLMProviderKind` ([LLMProvider.swift](LangCoach/LangCoach/Services/LLM/LLMProvider.swift)).
 
-**Provider abstraction.** All vendors implement the `LLMClient` protocol (`send(system:messages:)`). `Coach.makeClient(model:)` switches on `LLMProviderKind` to build `GeminiClient` / `ClaudeClient` / `OpenAIClient` (OpenRouter reuses `OpenAIClient.openRouter`, same protocol) / `AppleOnDeviceClient`. The `.apple` provider needs no key (`needsKey`); readiness is `Coach.isReady`, which checks Apple Intelligence availability for `.apple` and a stored key otherwise. `AppleOnDeviceClient` is gated by `#if canImport(FoundationModels)` + `@available(macOS 26)` (deployment target stays macOS 14) and trims input to the model's ~4k-token window via `AppleOnDevice.fit`. To add a provider: add a case to `LLMProviderKind` (with display name, default models, key URL, keychain account) and a client conforming to `LLMClient`. Shared HTTP status validation is `HTTPHelper.validate` (defined at the bottom of [OpenAIClient.swift](LangCoach/LangCoach/Services/LLM/OpenAIClient.swift)).
+**Provider abstraction.** All vendors implement `LLMClient` (`send(system:messages:temperature:)`). `Coach.makeClient(tier:)` switches on `LLMProviderKind`: `GeminiClient` / `ClaudeClient` / `OpenAIClient` (user's own key; OpenRouter reuses `OpenAIClient.openRouter` — same protocol, different endpoint), `HostedClient` (Lang Coach Cloud — sends a *tier*, the server picks the model and enforces spend caps), `OnDeviceClient` (FoundationModels, guarded by `#if canImport` + `#available`). To add a provider: a case in `LLMProviderKind` and a client. Shared HTTP validation is `HTTPHelper.validate`; use `HTTPHelper.session` (fails fast offline) for model calls.
 
-**Structured LLM output is text-parsed, not function-called.** High-level `Coach` methods ask the model for raw JSON (no markdown fences), then `Coach.stripFences` + `JSONDecoder`/`JSONSerialization` parse it (see `decodeVocab`, `decodeFeedback`, and `ConversationReply.parse` in [ConversationView.swift](LangCoach/LangCoach/Views/ConversationView.swift)). Parsers are written to degrade gracefully (e.g. fall back to treating the whole response as the reply). Match this pattern for new structured calls rather than introducing tool/function calling.
+**Structured LLM output is text-parsed, not function-called.** `Coach` methods ask the model for raw JSON (no markdown fences) and parse it with `LLMJSON` ([Core/LLMParsing.swift](LangCoach/LangCoach/Core/LLMParsing.swift)), which strips fences and surrounding prose. DTO decoders are deliberately tolerant (missing keys default; `ConversationReply.parse` falls back to treating the whole response as the reply). Match this pattern — and add a test in `Tests/` — rather than introducing tool/function calling.
 
-**Distilled "study memory".** Imported notes are summarized once into a compact `studyMemory` (key vocab + grammar + themes) via `Coach.distillNotes` on the quick model, stored on `StudyDocument`. This is the practice context source: both Translation and Conversation send `studyMemory` (falling back to a trimmed slice of raw `text` when it's empty) instead of full note text, to keep tokens low. Distillation kicks off automatically on import in [LibraryView.swift](LangCoach/LangCoach/Views/LibraryView.swift) when a key is set, and can be (re)generated manually there.
+**Distilled "study memory".** Notes are summarized once into a compact `studyMemory` (key vocab + grammar + themes) by `Coach.distillNotes` on the quick model. Practice sends `StudyDocument.practiceContext` (the memory, or a trimmed slice of raw text) instead of full notes. Distillation is owned by **`NoteProcessor`** — a serial queue, so a big sync doesn't trip rate limits — which also handles file import and offline sentence packs. Don't call `distillNotes` from views; call `processor.distill(_:force:)`.
 
-**Persistence split — three stores, deliberately separated:**
-- **SwiftData** (`StudyDocument`, `Deck`, `Flashcard`) — the `ModelContainer` is built in `LangCoachApp.init`. Schema migrations are lightweight: new `@Model` properties must have defaults (as `studyMemory` does).
-- **Keychain** ([Keychain.swift](LangCoach/LangCoach/Services/Keychain.swift)) — API keys only, one per provider (`keychainAccount`). Keys never touch UserDefaults or SwiftData.
-- **UserDefaults** — non-secret settings (`providerKind`, `model`, `quickModel`).
+**Offline practice is first-class.** Anything in `Core/` runs with no network:
+- `SRS` (SM-2 on a plain `SRSState`; `Flashcard.review(_:)` applies it),
+- `DrillEngine` (quiz generation from the user's cards),
+- `AnswerChecker` (Hangul-aware local grading — jamo-level similarity, spacing/punctuation-insensitive),
+- `KoreanNumbers` / `NumberDrill` (rule-based number trainer),
+- `StudyStreak`.
+The **offline sentence bank** (`PracticeSentence`) is filled by `Coach.generateSentencePack` and by every AI-graded translation; `TranslateView` checks answers against it on-device when the AI is unreachable. Word lookups are cached in `WordEntry`. Bundled starter decks live in `Resources/StarterPacks.json` (`StarterContent`). When adding a feature, ask whether it can degrade to a useful offline behaviour rather than a disabled button.
 
-**App is sandboxed.** Entitlements allow outbound network + user-selected read-write file access (read-write is required by the self-update install flow) + network server (only for the short-lived localhost listener that catches the OpenRouter OAuth redirect in [OpenRouterAuth.swift](LangCoach/LangCoach/Services/LLM/OpenRouterAuth.swift); OpenRouter doesn't document custom-scheme callbacks). File import (`DocumentImporter`, supports txt/md/pdf/rtf/docx/doc/html) must run inside a `startAccessingSecurityScopedResource()` block — see `handleImport` in LibraryView.
+**Persistence — four stores, deliberately separated:**
+- **SwiftData + CloudKit** — models are listed in `Persistence.schema` ([Persistence.swift](LangCoach/LangCoach/Services/Persistence.swift)). The store mirrors to the user's private iCloud database when the build has the iCloud entitlement, and silently stays local otherwise. **CloudKit imposes hard schema rules: every stored property needs a default value (or is optional), every relationship is optional *and* has an inverse, and there are no unique constraints.** Read to-many relationships through the non-optional accessors (`deck.allCards`, `folder.allDocuments`). Because uniqueness can't be enforced, anything two devices might both create must merge or dedupe on read (see `StudyDay`, `DriveSync.removeSyncDuplicates`). Schema changes must be additive, and need deploying to the CloudKit Production environment (docs/SETUP.md).
+- **Keychain** ([Keychain.swift](LangCoach/LangCoach/Services/Keychain.swift)) — secrets only (API keys, the Lang Coach Cloud token, the Google refresh token), saved synchronizable with a local fallback. Never UserDefaults or SwiftData.
+- **UserDefaults / `@AppStorage`** — non-secret, per-device settings. The AI provider choice lives here on purpose, so each device can use a different one (e.g. on-device on the iPhone, OpenRouter on the Mac) while keys follow iCloud Keychain.
+- **Server-side (Lang Coach Cloud only)** — invites, token hashes and usage ledgers; no prompts.
 
-**Flashcards use SM-2 spaced repetition** ([SRS.swift](LangCoach/LangCoach/Services/SRS.swift)), an Anki-style four-button (`again/hard/good/easy`) scheduler that mutates a `Flashcard`'s interval/ease/due date in place.
+**First-run setup, OpenRouter sign-in, Korean check.** [AISetupView.swift](LangCoach/LangCoach/Views/AISetupView.swift) is the "Choose how Lang Coach thinks" sheet (on-device / OpenRouter sign-in / guided Gemini key), shown from `ContentView` via `coach.isShowingSetup` until AI is configured or dismissed, and from Settings › Tools. [OpenRouterAuth.swift](LangCoach/LangCoach/Services/LLM/OpenRouterAuth.swift) is OAuth PKCE with a short-lived `http://localhost` listener (the only callback OpenRouter documents; the Mac needs the `network.server` entitlement for it). On the Mac the page opens in the browser; on iOS it opens in an `ASWebAuthenticationSession` sheet so the app — and its listener — stay in the foreground (the iOS Simulator can't enforce `acceptLocalOnly`, so it's lifted there only). [KoreanEval.swift](LangCoach/LangCoach/Services/KoreanEval.swift) is a fixed Korean test set that runs the real `Coach` operations against the active provider; its "Your lessons" cases use a note's **bold** as the answer key. The Korean check is a maintainer tool, shown only in **developer mode** ([DeveloperMode.swift](LangCoach/LangCoach/Services/DeveloperMode.swift): per-device flag, toggled by switching Today ⇄ Library 4 times within 2 seconds, turned off from Settings › Tools). Debug builds accept `--show-setup`, `--show-eval`, and `--korean-eval <report.md> [--provider <kind>] [--lesson <file>]…` ([DevLaunchHooks.swift](LangCoach/LangCoach/Services/DevLaunchHooks.swift)).
 
-**First-run setup + Korean check.** [AISetupView.swift](LangCoach/LangCoach/Views/AISetupView.swift) is the "Choose how Lang Coach thinks" sheet (on-device / OpenRouter sign-in / guided Gemini key), presented from `ContentView` via `coach.isShowingSetup`. [KoreanEval.swift](LangCoach/LangCoach/Services/KoreanEval.swift) is a fixed Korean test set that runs the real `Coach` operations against the active provider; it's opened from Settings → Tools. Its "Your lessons" cases use a note's **bold** as the answer key (the distilled memory must keep every bolded item). Debug builds accept `--show-setup`, `--show-eval`, and `--korean-eval <report.md> [--provider <kind>] [--lesson <file>]…` launch flags ([DevLaunchHooks.swift](LangCoach/LangCoach/Services/DevLaunchHooks.swift)) for checking these without clicking. Note: unsigned debug builds aren't sandboxed, so their settings live in `~/Library/Preferences/com.byisaacs.LangCoach.plist`; `defaults read com.byisaacs.LangCoach` reads the installed (sandboxed) app's container instead.
+**.docx bold (macOS).** AppKit's .docx importer drops bold on runs whose font has no bold face — Google Docs exports Korean in "Arial Unicode MS", so a tutor's bolded Korean vanished. [DocxBold.swift](LangCoach/LangCoach/Services/DocxBold.swift) re-reads `word/document.xml` with `DocxReader`'s `ZipReader` and re-applies bold before the RTF is stored. iOS reads .docx with `DocxReader`, which keeps bold.
 
-**.docx bold.** AppKit's .docx importer drops bold on runs whose font has no bold face — Google Docs exports Korean in "Arial Unicode MS", so a tutor's bolded Korean vanished. [DocxBold.swift](LangCoach/LangCoach/Services/DocxBold.swift) re-reads `word/document.xml` (tiny built-in ZIP reader) and re-applies bold before the RTF is stored. Notes imported before this fix need re-importing to regain their bold.
+**Note sources.** `DriveSync` mirrors a chosen Google Drive folder through the Drive REST API (`DriveClient`) on both platforms; notes are keyed by `sourcePath = "gdrive:<fileId>"`. `NotesFolderManager` (macOS only) mirrors a local folder via a security-scoped bookmark + `FolderWatcher`. Both are one-way and never delete notes. `SourcesView` is the single UI for their status. `GoogleAuth.accessToken()` distinguishes a *rejected* grant (user must reconnect) from a transient failure (must not sign the user out).
+
+**The Mac app is sandboxed.** Entitlements allow outbound network + user-selected read-write file access (required by the self-update install flow). File import (`DocumentImporter`: txt/md/pdf/rtf/docx/html, plus `.doc` and `.gdoc` stubs on macOS) must run inside a `startAccessingSecurityScopedResource()` block — `NoteProcessor.importFiles` does this.
+
+## Cross-platform rules
+
+- Keep feature views free of `#if os(...)` where possible; put platform differences in [Platform.swift](LangCoach/LangCoach/Views/Platform.swift) (`sheetFrame`, `sessionCover`, `answerInput`, `inlineNavigationTitle`, `Clipboard`, `Haptics`, `Color.paper`, …).
+- macOS-only: `HSplitView`/`VSplitView`, `Settings` scene, `openSettings`, `.navigationSubtitle`, `.pickerStyle(.radioGroup)`, `.toggleStyle(.checkbox)`, `.buttonStyle(.link)`, `NSOpenPanel`, FSEvents, security-scoped bookmarks. iOS-only: `.fullScreenCover`, `.navigationBarTitleDisplayMode`, keyboard/autocapitalization modifiers.
+- Layout adapts to **available width, not device type**: `WidthReader` + `ColumnSplit` give list-beside-detail when wide and a pushing stack when narrow, and set `\.columnSelection` so rows select instead of push. The iOS root shows a sidebar at regular width and a tab bar when compact. Don't hardcode sizes that assume a Mac window; fixed sheet sizes go through `sheetFrame`.
+- Open Settings via `AppNavigator.showingSettings` (a sheet on iOS, the Settings window on macOS).
 
 ## Conventions
 
-- The four main sections are an `AppSection` enum driving a `NavigationSplitView` in [ContentView.swift](LangCoach/LangCoach/Views/ContentView.swift): Library, Flashcards, Conversation, Translate.
-- Conversation practice is **text/messaging-based** ("texting"), not speech — there is no audio/TTS code, and prompts/labels intentionally frame it as texting.
-- Shared colors/gradients/styles live in [Theme.swift](LangCoach/LangCoach/Views/Theme.swift); reuse `Theme.*` and the custom button styles rather than hardcoding.
-- LLM-facing user errors flow through `LLMError` (`LocalizedError`); views surface `error.localizedDescription`.
+- Sections are an `AppSection` enum ([ContentView.swift](LangCoach/LangCoach/Views/ContentView.swift)): Today, Library, Flashcards, Drills, Conversation, Translate. Drills has no iOS tab (reached from Today/Flashcards).
+- Conversation practice is **text/messaging-based** ("texting"); prompts and labels frame it that way and replies must not contain romanization. Speech (`Speaker`, on-device TTS) is for *hearing* cards, sentences and numbers — there is no speech recognition and no voice conversation.
+- Shared colors/gradients/styles live in [Theme.swift](LangCoach/LangCoach/Views/Theme.swift); reuse `Theme.*`, `PillPicker`, `ChipStyle`, `softField()`, `SessionTopBar`, `AIStatusBanner` rather than hardcoding.
+- LLM-facing user errors flow through `LLMError` (`LocalizedError`); views surface `error.localizedDescription`. Error text should say what still works (e.g. offline).
+- Record practice with `StudyActivity.record(_:in:)` so streaks and the daily goal stay accurate.
+- Pure logic goes in `Core/` with a test; anything importing SwiftUI/SwiftData stays out of `Core/`.

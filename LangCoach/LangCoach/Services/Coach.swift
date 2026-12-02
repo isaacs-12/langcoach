@@ -1,8 +1,10 @@
 import Foundation
 import Observation
 
-/// Central service that holds LLM settings, resolves the active provider/client,
-/// and exposes the high-level coaching operations used across the app.
+/// Central service that holds LLM settings, resolves where a request should run
+/// (the user's cloud provider, Lang Coach Cloud, or the on-device model), and
+/// exposes the high-level coaching operations used across the app.
+@MainActor
 @Observable
 final class Coach {
     var providerKind: LLMProviderKind {
@@ -17,47 +19,92 @@ final class Coach {
     var quickModel: String {
         didSet { UserDefaults.standard.set(quickModel, forKey: Keys.quickModel) }
     }
-    /// Bumped whenever the key changes so SwiftUI views recompute `isReady`.
+    /// When offline (or the cloud provider is unreachable), answer with Apple's
+    /// on-device model if the device has one, instead of failing.
+    var useOnDeviceWhenOffline: Bool {
+        didSet { UserDefaults.standard.set(useOnDeviceWhenOffline, forKey: Keys.onDeviceFallback) }
+    }
+    /// Bumped whenever a key changes so SwiftUI views recompute `isConfigured`.
     private(set) var keyRevision: Int = 0
+    /// Whether the most recent request was answered on-device (shown as a badge).
+    private(set) var lastAnswerWasOnDevice = false
+
+    let connectivity: Connectivity
+    let hosted: HostedAccount
 
     private enum Keys {
         static let provider = "settings.provider"
         static let model = "settings.model"
         static let quickModel = "settings.quickModel"
+        static let onDeviceFallback = "settings.onDeviceFallback"
     }
 
-    init() {
+    init(connectivity: Connectivity, hosted: HostedAccount) {
+        self.connectivity = connectivity
+        self.hosted = hosted
         let defaults = UserDefaults.standard
-        let kind = LLMProviderKind(rawValue: defaults.string(forKey: Keys.provider) ?? "") ?? .gemini
+        // "apple" was the on-device provider's id in an earlier build.
+        let savedKind = defaults.string(forKey: Keys.provider).map { $0 == "apple" ? LLMProviderKind.onDevice.rawValue : $0 }
+        let kind = LLMProviderKind(rawValue: savedKind ?? "") ?? .gemini
         self.providerKind = kind
-        self.model = defaults.string(forKey: Keys.model) ?? kind.defaultModel
-        self.quickModel = defaults.string(forKey: Keys.quickModel) ?? kind.defaultQuickModel
+        // A saved model the provider has since retired would make every request
+        // 404; fall back to the current default (didSet doesn't run in init, so
+        // the stale value is overwritten the next time the user changes it).
+        self.model = RetiredModels.current(defaults.string(forKey: Keys.model), fallback: kind.defaultModel)
+        self.quickModel = RetiredModels.current(defaults.string(forKey: Keys.quickModel), fallback: kind.defaultQuickModel)
+        self.useOnDeviceWhenOffline = defaults.object(forKey: Keys.onDeviceFallback) as? Bool ?? true
     }
+
+    // MARK: - Readiness
+
+    /// Whether AI coaching can run right now, and how.
+    enum Readiness: Equatable {
+        /// The chosen cloud provider is set up and reachable.
+        case ready
+        /// No connection (or no provider), but the on-device model can answer.
+        case onDevice
+        /// A provider is set up, but there's no connection and no on-device model.
+        case offline
+        /// Nothing is set up yet.
+        case notConfigured
+    }
+
+    /// Whether the selected provider has what it needs (a key, an invite token,
+    /// or an available on-device model).
+    var isConfigured: Bool {
+        _ = keyRevision // establish dependency for @Observable
+        switch providerKind {
+        case .gemini, .openrouter, .claude, .openai:
+            return !(Keychain.get(account: providerKind.keychainAccount) ?? "").isEmpty
+        case .hosted:
+            return hosted.isConfigured
+        case .onDevice:
+            return OnDeviceModel.isAvailable
+        }
+    }
+
+    private var canFallBackOnDevice: Bool { useOnDeviceWhenOffline && OnDeviceModel.isAvailable }
+
+    var readiness: Readiness {
+        if providerKind == .onDevice {
+            return OnDeviceModel.isAvailable ? .onDevice : .notConfigured
+        }
+        if isConfigured {
+            if connectivity.isOnline { return .ready }
+            return canFallBackOnDevice ? .onDevice : .offline
+        }
+        return canFallBackOnDevice ? .onDevice : .notConfigured
+    }
+
+    /// Whether an AI-backed action can be attempted right now.
+    var canUseAI: Bool { readiness == .ready || readiness == .onDevice }
+
+    /// Whether heavier background generation (distilling notes, building
+    /// offline packs) should run: only against a real cloud model — the
+    /// on-device model is too small to do those jobs well.
+    var canUseCloudAI: Bool { readiness == .ready }
 
     // MARK: - API key management
-
-    /// Whether the active provider can take requests: a stored key for cloud
-    /// providers, or Apple Intelligence being available for the on-device model.
-    var isReady: Bool {
-        _ = keyRevision // establish dependency for @Observable
-        if providerKind == .apple { return AppleOnDevice.isAvailable }
-        guard let k = Keychain.get(account: providerKind.keychainAccount) else { return false }
-        return !k.isEmpty
-    }
-
-    /// Drives the first-run "Choose how Lang Coach thinks" sheet in the main window.
-    var isShowingSetup = false
-
-    private static let setupDismissedKey = "onboarding.setupDismissed"
-
-    /// Opens the setup sheet automatically only until the user sets up or dismisses it.
-    var shouldAutoShowSetup: Bool {
-        !isReady && !UserDefaults.standard.bool(forKey: Self.setupDismissedKey)
-    }
-
-    func markSetupDismissed() {
-        UserDefaults.standard.set(true, forKey: Self.setupDismissedKey)
-    }
 
     func key(for kind: LLMProviderKind) -> String {
         Keychain.get(account: kind.keychainAccount) ?? ""
@@ -75,9 +122,26 @@ final class Coach {
         keyRevision += 1
     }
 
-    // MARK: - Guided setup
+    /// Call after the hosted account changes (redeem / sign out).
+    func hostedAccountChanged() { keyRevision += 1 }
 
-    /// Signs in to OpenRouter in the browser, stores the returned key, and
+    // MARK: - First-run setup
+
+    /// Drives the "Choose how Lang Coach thinks" sheet (`AISetupView`).
+    var isShowingSetup = false
+
+    private static let setupDismissedKey = "onboarding.setupDismissed"
+
+    /// Opens the setup sheet automatically only until the user sets up or dismisses it.
+    var shouldAutoShowSetup: Bool {
+        !isConfigured && !UserDefaults.standard.bool(forKey: Self.setupDismissedKey)
+    }
+
+    func markSetupDismissed() {
+        UserDefaults.standard.set(true, forKey: Self.setupDismissedKey)
+    }
+
+    /// Signs in to OpenRouter (OAuth PKCE), stores the returned key, and
     /// switches to OpenRouter.
     func connectOpenRouter() async throws {
         let key = try await OpenRouterAuth.signIn()
@@ -91,7 +155,7 @@ final class Coach {
         let key = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         var components = URLComponents(string: "https://generativelanguage.googleapis.com/v1beta/models")!
         components.queryItems = [URLQueryItem(name: "pageSize", value: "1"), URLQueryItem(name: "key", value: key)]
-        let (data, response) = try await URLSession.shared.data(from: components.url!)
+        let (data, response) = try await HTTPHelper.session.data(from: components.url!)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200...299).contains(status) else {
             let body = String(data: data, encoding: .utf8) ?? ""
@@ -106,45 +170,94 @@ final class Coach {
 
     // MARK: - Client resolution
 
-    private func makeClient(model: String) throws -> LLMClient {
-        if providerKind == .apple {
-            guard let client = AppleOnDevice.makeClient() else { throw LLMError.missingKey(.apple) }
-            return client
-        }
-        let key = Keychain.get(account: providerKind.keychainAccount) ?? ""
-        guard !key.isEmpty else { throw LLMError.missingKey(providerKind) }
+    private func makeClient(tier: ModelTier) throws -> LLMClient {
+        let modelName = tier == .chat ? model : quickModel
         switch providerKind {
-        case .gemini: return GeminiClient(apiKey: key, model: model)
-        case .openrouter: return OpenAIClient.openRouter(apiKey: key, model: model)
-        case .claude: return ClaudeClient(apiKey: key, model: model)
-        case .openai: return OpenAIClient(apiKey: key, model: model)
-        case .apple: throw LLMError.missingKey(.apple) // handled above
+        case .gemini, .openrouter, .claude, .openai:
+            let key = Keychain.get(account: providerKind.keychainAccount) ?? ""
+            guard !key.isEmpty else { throw LLMError.missingKey(providerKind) }
+            switch providerKind {
+            case .claude: return ClaudeClient(apiKey: key, model: modelName)
+            case .openai: return OpenAIClient(apiKey: key, model: modelName)
+            case .openrouter: return OpenAIClient.openRouter(apiKey: key, model: modelName)
+            default: return GeminiClient(apiKey: key, model: modelName)
+            }
+        case .hosted:
+            guard let url = hosted.baseURL, let token = hosted.token else {
+                throw LLMError.missingKey(.hosted)
+            }
+            return HostedClient(baseURL: url, token: token, tier: tier)
+        case .onDevice:
+            return OnDeviceClient()
+        }
+    }
+
+    /// Connection-level failures that mean "there is no network", as opposed to
+    /// a blip worth retrying.
+    private static func isOffline(_ error: Error) -> Bool {
+        guard let urlError = error as? URLError else { return false }
+        switch urlError.code {
+        case .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .cannotFindHost, .dnsLookupFailed:
+            return true
+        default:
+            return false
         }
     }
 
     /// Retries a transient-failing LLM call (rate limits, 5xx, dropped
     /// connections) with exponential backoff. Providers like Gemini return 503
     /// "high demand" under load; without this, a single blip silently fails a
-    /// distillation or grade. Non-transient errors (bad key, 4xx) propagate at once.
+    /// distillation or grade. Non-transient errors (bad key, 4xx, no network,
+    /// spent allowance) propagate at once.
     private func withRetry<T>(_ operation: () async throws -> T) async throws -> T {
         var delay: UInt64 = 700_000_000 // 0.7s, doubled each attempt
         for attempt in 0..<4 {
             do {
                 return try await operation()
             } catch {
-                let transient = (error as? LLMError)?.isRetryable ?? (error is URLError)
+                let transient = (error as? LLMError)?.isRetryable
+                    ?? (error is URLError && !Self.isOffline(error))
                 guard transient, attempt < 3 else { throw error }
-                try? await Task.sleep(nanoseconds: delay)
+                try await Task.sleep(nanoseconds: delay)
                 delay *= 2
             }
         }
         throw LLMError.badResponse("exhausted retries")
     }
 
+    /// The single choke point every request goes through: picks cloud vs.
+    /// on-device, retries transient failures, and falls back to the on-device
+    /// model if the connection turns out to be gone.
+    private func run(
+        _ tier: ModelTier, system: String, messages: [ChatMessage], temperature: Double?
+    ) async throws -> String {
+        switch readiness {
+        case .notConfigured:
+            throw LLMError.missingKey(providerKind)
+        case .offline:
+            throw LLMError.offline
+        case .onDevice:
+            lastAnswerWasOnDevice = true
+            return try await OnDeviceClient().send(system: system, messages: messages, temperature: temperature)
+        case .ready:
+            let client = try makeClient(tier: tier)
+            do {
+                let text = try await withRetry {
+                    try await client.send(system: system, messages: messages, temperature: temperature)
+                }
+                lastAnswerWasOnDevice = false
+                return text
+            } catch where Self.isOffline(error) {
+                guard canFallBackOnDevice else { throw LLMError.offline }
+                lastAnswerWasOnDevice = true
+                return try await OnDeviceClient().send(system: system, messages: messages, temperature: temperature)
+            }
+        }
+    }
+
     /// Low-level chat entry point. Uses the high-quality conversation model.
     func reply(system: String, messages: [ChatMessage]) async throws -> String {
-        let client = try makeClient(model: model)
-        return try await withRetry { try await client.send(system: system, messages: messages) }
+        try await run(.chat, system: system, messages: messages, temperature: nil)
     }
 
     /// Single-shot prompt on the high-quality model.
@@ -155,14 +268,8 @@ final class Coach {
     /// Single-shot prompt on the cheap/fast model, for grading and other
     /// utility tasks where cost matters more than nuance.
     func quickComplete(system: String, user: String, temperature: Double? = nil) async throws -> String {
-        let client = try makeClient(model: quickModel)
-        return try await withRetry {
-            try await client.send(
-                system: system,
-                messages: [ChatMessage(role: .user, content: user)],
-                temperature: temperature
-            )
-        }
+        try await run(.quick, system: system, messages: [ChatMessage(role: .user, content: user)],
+                      temperature: temperature)
     }
 
     // MARK: - High-level coaching operations
@@ -183,17 +290,6 @@ final class Coach {
         """
         let raw = try await quickComplete(system: system, user: String(notes.prefix(12_000)))
         return try Self.decodeVocab(raw)
-    }
-
-    /// The structured shape the distiller returns. Asking for JSON (rather than a
-    /// free-form 4-section blob) is far more reliable on the fast model, which
-    /// otherwise intermittently drops whole sections — sometimes vocab, sometimes
-    /// themes. Keys are optional so a partial response still decodes.
-    private struct DistilledMemory: Decodable {
-        var keyStructure: String?
-        var vocab: [String]?
-        var grammar: [String]?
-        var themes: [String]?
     }
 
     /// Distills raw lesson notes into a compact "study memory" — the key vocab,
@@ -234,53 +330,15 @@ final class Coach {
         var last: DistilledMemory?
         for _ in 0..<3 {
             let raw = try await quickComplete(system: system, user: input, temperature: 0.2)
-            guard let parsed = Self.decodeMemory(raw) else { continue }
+            guard let parsed = LLMJSON.decode(DistilledMemory.self, from: raw) else { continue }
             last = parsed
             // Accept as soon as we have real vocab; otherwise retry (a fresh sample
             // usually recovers the dropped list).
-            if !(parsed.vocab ?? []).isEmpty { return Self.renderMemory(parsed) }
+            if !(parsed.vocab ?? []).isEmpty { return StudyMemory.render(parsed) }
         }
         // No vocab after retries: render what we have, or signal an empty note.
-        if let last, Self.hasContent(last) { return Self.renderMemory(last) }
+        if let last, last.hasContent { return StudyMemory.render(last) }
         return "(no Korean content)"
-    }
-
-    private static func decodeMemory(_ raw: String) -> DistilledMemory? {
-        guard let data = stripFences(raw).data(using: .utf8) else { return nil }
-        return try? JSONDecoder().decode(DistilledMemory.self, from: data)
-    }
-
-    private static func hasContent(_ m: DistilledMemory) -> Bool {
-        !(m.vocab ?? []).isEmpty || !(m.grammar ?? []).isEmpty
-            || !(m.themes ?? []).isEmpty || !(m.keyStructure ?? "").isEmpty
-    }
-
-    /// Renders parsed JSON back into the plain-text "study memory" the UI displays,
-    /// the themes parser reads, and conversation/translation send as context.
-    private static func renderMemory(_ m: DistilledMemory) -> String {
-        func bullets(_ items: [String]?) -> String {
-            (items ?? [])
-                .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " \t-•")) }
-                .filter { !$0.isEmpty }
-                .map { "- \($0)" }
-                .joined(separator: "\n")
-        }
-        let ks = (m.keyStructure ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let themes = (m.themes ?? [])
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-            .joined(separator: ", ")
-        return """
-        KEY STRUCTURE: \(ks.isEmpty ? "none" : ks)
-
-        VOCAB:
-        \(bullets(m.vocab))
-
-        GRAMMAR:
-        \(bullets(m.grammar))
-
-        THEMES: \(themes)
-        """
     }
 
     /// Grades a translation attempt. `direction` describes which way to translate.
@@ -462,115 +520,72 @@ final class Coach {
         return def
     }
 
-    // MARK: - JSON decoding helpers
+    /// Generates a batch of sentence pairs for the **offline practice bank** in a
+    /// single request (far cheaper than one call per sentence). Each comes with
+    /// its reference translation, accepted alternates and a short note, so the
+    /// app can check answers locally with no connection.
+    func generateSentencePack(
+        count: Int,
+        difficulty: String,
+        context: String?,
+        avoid: [String] = []
+    ) async throws -> [GeneratedSentence] {
+        let system = """
+        You write practice sentences for a Korean learner to translate between \
+        English and Korean. Difficulty: \(difficulty). Produce \(count) DISTINCT \
+        sentences that vary subject, verb, tense and sentence type (statements, \
+        questions, negatives, requests). Use natural, polite everyday Korean \
+        (해요체 unless the lesson teaches otherwise).
 
-    static func stripFences(_ s: String) -> String {
-        var text = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.hasPrefix("```") {
-            // Remove leading ```json or ``` and trailing ```
-            if let range = text.range(of: "\n") {
-                text = String(text[range.upperBound...])
-            }
-            if let close = text.range(of: "```", options: .backwards) {
-                text = String(text[..<close.lowerBound])
-            }
+        Respond ONLY with a JSON array (no markdown fences) of objects with keys:
+        "korean": the Korean sentence,
+        "english": its natural English translation,
+        "alternates": array of 0-3 OTHER natural Korean ways to say the same thing \
+        (different politeness level, word order, or a common synonym),
+        "note": one short English note on the key grammar or word choice.
+        """
+        var user: String
+        if let context, !context.isEmpty {
+            user = "Build every sentence from this lesson's vocabulary and grammar:\n\(String(context.prefix(4000)))"
+        } else {
+            user = "Use common everyday and travel vocabulary appropriate to the difficulty."
         }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !avoid.isEmpty {
+            let list = avoid.suffix(25).map { "- \($0)" }.joined(separator: "\n")
+            user += "\n\nDo NOT repeat or closely resemble any of these existing sentences:\n\(list)"
+        }
+        let raw = try await quickComplete(system: system, user: user, temperature: 0.9)
+        let batch = GeneratedSentence.decodeBatch(raw)
+        guard !batch.isEmpty else {
+            throw LLMError.badResponse("Could not parse practice sentences.\n\(String(raw.prefix(300)))")
+        }
+        return batch
     }
 
+    // MARK: - JSON decoding helpers
+
+    /// Kept as the documented entry point for fence-stripping; the parsing
+    /// itself lives in `LLMJSON` (Core) so it can be unit-tested.
+    static func stripFences(_ s: String) -> String { LLMJSON.stripFences(s) }
+
     static func decodeVocab(_ raw: String) throws -> [ExtractedVocab] {
-        let cleaned = stripFences(raw)
-        guard let data = cleaned.data(using: .utf8) else {
-            throw LLMError.badResponse(raw)
-        }
-        do {
-            return try JSONDecoder().decode([ExtractedVocab].self, from: data)
-        } catch {
+        guard let vocab = LLMJSON.decode([ExtractedVocab].self, from: raw) else {
             throw LLMError.badResponse("Could not parse vocab JSON.\n\(String(raw.prefix(400)))")
         }
+        return vocab.filter { !$0.korean.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
     static func decodeFeedback(_ raw: String) throws -> TranslationFeedback {
-        let cleaned = stripFences(raw)
-        guard let data = cleaned.data(using: .utf8) else {
-            throw LLMError.badResponse(raw)
-        }
-        do {
-            return try JSONDecoder().decode(TranslationFeedback.self, from: data)
-        } catch {
+        guard let feedback = LLMJSON.decode(TranslationFeedback.self, from: raw) else {
             throw LLMError.badResponse("Could not parse feedback JSON.\n\(String(raw.prefix(400)))")
         }
+        return feedback
     }
 
     static func decodeDefinition(_ raw: String) throws -> WordDefinition {
-        let cleaned = stripFences(raw)
-        guard let data = cleaned.data(using: .utf8) else {
-            throw LLMError.badResponse(raw)
-        }
-        do {
-            return try JSONDecoder().decode(WordDefinition.self, from: data)
-        } catch {
+        guard let definition = LLMJSON.decode(WordDefinition.self, from: raw) else {
             throw LLMError.badResponse("Could not parse definition JSON.\n\(String(raw.prefix(400)))")
         }
+        return definition
     }
-}
-
-// MARK: - DTOs
-
-struct ExtractedVocab: Codable, Identifiable, Hashable {
-    var id = UUID()
-    var korean: String
-    var english: String
-    var reading: String = ""
-    var example: String = ""
-
-    private enum CodingKeys: String, CodingKey { case korean, english, reading, example }
-}
-
-/// A context-aware dictionary lookup for one tapped Korean word. Decoded
-/// tolerantly: any missing key falls back to "" so a partial response from the
-/// fast model still yields something showable rather than throwing.
-struct WordDefinition: Hashable {
-    var word: String
-    var dictionaryForm: String
-    var reading: String
-    var partOfSpeech: String
-    var meaning: String
-    var note: String
-}
-
-extension WordDefinition: Decodable {
-    private enum CodingKeys: String, CodingKey {
-        case word, dictionaryForm, reading, partOfSpeech, meaning, note
-    }
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        func str(_ k: CodingKeys) -> String { (try? c.decode(String.self, forKey: k)) ?? "" }
-        word = str(.word)
-        dictionaryForm = str(.dictionaryForm)
-        reading = str(.reading)
-        partOfSpeech = str(.partOfSpeech)
-        meaning = str(.meaning)
-        note = str(.note)
-    }
-}
-
-enum TranslationDirection: String, CaseIterable, Identifiable {
-    case enToKo
-    case koToEn
-
-    var id: String { rawValue }
-    var label: String { self == .enToKo ? "English → Korean" : "Korean → English" }
-    var sourceLabel: String { self == .enToKo ? "English" : "Korean" }
-    var targetLabel: String { self == .enToKo ? "Korean" : "English" }
-    var instruction: String {
-        self == .enToKo ? "from English into Korean" : "from Korean into English"
-    }
-}
-
-struct TranslationFeedback: Codable {
-    var score: Int
-    var verdict: String
-    var corrected: String
-    var feedback: String
 }

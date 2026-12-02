@@ -1,8 +1,11 @@
-import SwiftUI
 import SwiftData
+import SwiftUI
 
+/// Creates a card in `deck`, or edits `card` when one is passed.
 struct CardEditorView: View {
     let deck: Deck
+    var card: Flashcard? = nil
+
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
 
@@ -10,55 +13,98 @@ struct CardEditorView: View {
     @State private var english = ""
     @State private var reading = ""
     @State private var example = ""
+    @State private var notes = ""
     @State private var keepOpen = true
+    @State private var savedCount = 0
+    @FocusState private var koreanFocused: Bool
+
+    private var isEditing: Bool { card != nil }
+
+    private var canSave: Bool {
+        !korean.trimmingCharacters(in: .whitespaces).isEmpty
+            && !english.trimmingCharacters(in: .whitespaces).isEmpty
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("New card in \(deck.name)").font(.headline)
-                Spacer()
-            }
-            .padding()
-            Divider()
-
+        NavigationStack {
             Form {
-                TextField("Korean", text: $korean)
-                TextField("English", text: $english)
-                TextField("Reading / romanization (optional)", text: $reading)
-                TextField("Example sentence (optional)", text: $example, axis: .vertical)
-                    .lineLimit(2...4)
+                Section {
+                    TextField("Korean", text: $korean)
+                        .answerInput()
+                        .focused($koreanFocused)
+                    TextField("English", text: $english)
+                }
+                Section("Optional") {
+                    TextField("Reading / romanization", text: $reading)
+                        .answerInput()
+                    TextField("Example sentence", text: $example, axis: .vertical)
+                        .lineLimit(2...4)
+                    TextField("Notes", text: $notes, axis: .vertical)
+                        .lineLimit(1...3)
+                }
+                if !isEditing {
+                    Section {
+                        Toggle("Add another after saving", isOn: $keepOpen)
+                    } footer: {
+                        if savedCount > 0 {
+                            Text("\(savedCount) card\(savedCount == 1 ? "" : "s") added to \(deck.name).")
+                        }
+                    }
+                }
             }
             .formStyle(.grouped)
-
-            Divider()
-            HStack {
-                Toggle("Add another after saving", isOn: $keepOpen)
-                    .toggleStyle(.checkbox)
-                Spacer()
-                Button("Done") { dismiss() }
-                Button("Save card") { save() }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(korean.trimmingCharacters(in: .whitespaces).isEmpty ||
-                              english.trimmingCharacters(in: .whitespaces).isEmpty)
+            .navigationTitle(isEditing ? "Edit card" : "New card")
+            .inlineNavigationTitle()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(savedCount > 0 ? "Done" : "Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { save() }
+                        .disabled(!canSave)
+                        .keyboardShortcut(.defaultAction)
+                }
             }
-            .padding()
         }
-        .frame(width: 460, height: 420)
+        .sheetFrame(width: 460, height: 460)
+        .onAppear {
+            if let card {
+                korean = card.korean
+                english = card.english
+                reading = card.reading
+                example = card.example
+                notes = card.notes
+            } else {
+                koreanFocused = true
+            }
+        }
     }
 
     private func save() {
-        let card = Flashcard(
+        let trimmed = (
             korean: korean.trimmingCharacters(in: .whitespaces),
             english: english.trimmingCharacters(in: .whitespaces),
             reading: reading.trimmingCharacters(in: .whitespaces),
             example: example.trimmingCharacters(in: .whitespaces),
-            deck: deck
+            notes: notes.trimmingCharacters(in: .whitespaces)
         )
-        context.insert(card)
+        if let card {
+            card.korean = trimmed.korean
+            card.english = trimmed.english
+            card.reading = trimmed.reading
+            card.example = trimmed.example
+            card.notes = trimmed.notes
+            try? context.save()
+            dismiss()
+            return
+        }
+        context.insert(Flashcard(korean: trimmed.korean, english: trimmed.english, reading: trimmed.reading,
+                                 example: trimmed.example, notes: trimmed.notes, deck: deck))
         try? context.save()
+        savedCount += 1
         if keepOpen {
-            korean = ""; english = ""; reading = ""; example = ""
+            korean = ""; english = ""; reading = ""; example = ""; notes = ""
+            koreanFocused = true
         } else {
             dismiss()
         }

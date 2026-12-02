@@ -1,5 +1,7 @@
 import SwiftUI
+#if os(macOS)
 import AppKit
+#endif
 
 /// First-run "Choose how Lang Coach thinks" sheet: three ways to get AI working
 /// without touching developer consoles — Apple's on-device model, one-click
@@ -8,7 +10,7 @@ struct AISetupView: View {
     @Environment(Coach.self) private var coach
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
-    @Environment(\.openSettings) private var openSettings
+    @Environment(AppNavigator.self) private var navigator
 
     @State private var openRouterTask: Task<Void, Never>?
     @State private var openRouterError: String?
@@ -21,6 +23,23 @@ struct AISetupView: View {
     }
 
     var body: some View {
+        #if os(macOS)
+        options
+            .padding(24)
+            .frame(width: 560)
+            .onDisappear { openRouterTask?.cancel() }
+        #else
+        // A full-height sheet that scrolls; sign-in's own sheet covers this one,
+        // so sign-in isn't cancelled on disappear here.
+        ScrollView {
+            options.padding(20)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .interactiveDismissDisabled(openRouterTask != nil)
+        #endif
+    }
+
+    private var options: some View {
         VStack(alignment: .leading, spacing: 14) {
             header
             if let connectedLabel {
@@ -31,9 +50,6 @@ struct AISetupView: View {
             geminiCard
             footer
         }
-        .padding(24)
-        .frame(width: 560)
-        .onDisappear { openRouterTask?.cancel() }
     }
 
     // MARK: - Header / footer
@@ -63,12 +79,16 @@ struct AISetupView: View {
 
     private var footer: some View {
         HStack {
-            Button("I already have a Claude or OpenAI key") {
+            Button("I already have a key or an invite code") {
                 coach.markSetupDismissed()
                 dismiss()
-                openSettings()
+                // Let this sheet finish closing before Settings opens (a sheet on iOS).
+                Task {
+                    try? await Task.sleep(nanoseconds: 450_000_000)
+                    navigator.showingSettings = true
+                }
             }
-            .buttonStyle(.link)
+            .linkButtonStyle()
             .font(.caption)
             Spacer()
             Button(connectedLabel == nil ? "Not now" : "Done") {
@@ -83,21 +103,21 @@ struct AISetupView: View {
     // MARK: - Option 1: Apple on-device
 
     private var appleCard: some View {
-        let reason = AppleOnDevice.unavailableReason
+        let reason = OnDeviceModel.unavailableReason
         return OptionCard(
-            icon: "laptopcomputer",
-            title: "On this Mac",
+            icon: Self.deviceIcon,
+            title: "On this \(AppInfo.deviceKind)",
             badge: "Free · private · no setup",
             highlighted: reason == nil
         ) {
-            Text("Uses Apple Intelligence. Nothing leaves your Mac. Its Korean is simpler than the cloud options.")
+            Text("Uses Apple Intelligence. Nothing leaves your \(AppInfo.deviceKind). Its Korean is simpler than the cloud options.")
             if let reason {
                 Label(reason, systemImage: "info.circle")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
                 Button("Use on-device model") {
-                    coach.switchProvider(to: .apple)
+                    coach.switchProvider(to: .onDevice)
                     finish("Apple Intelligence")
                 }
                 .buttonStyle(.borderedProminent)
@@ -115,6 +135,11 @@ struct AISetupView: View {
             highlighted: false
         ) {
             Text("Sign in with Google or email in your browser. No key to copy. Free models allow about 50 requests a day.")
+            #if os(iOS)
+            Text("New to OpenRouter? After creating your account, close the page and tap Sign in again.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            #endif
             HStack(spacing: 10) {
                 if openRouterTask != nil {
                     ProgressView().controlSize(.small)
@@ -168,30 +193,67 @@ struct AISetupView: View {
         ) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("1. Open Google AI Studio and sign in with Google.")
+                #if os(macOS)
                 Text("2. Click **Create API key**, then copy it.")
                 Text("3. Come back and click **Paste**.")
+                #else
+                Text("2. Tap **Create API key**, then copy it.")
+                Text("3. Come back and tap **Paste**.")
+                #endif
             }
+            .fixedSize(horizontal: false, vertical: true)
+            #if os(macOS)
             HStack(spacing: 8) {
-                Button {
-                    if let url = URL(string: LLMProviderKind.gemini.apiKeyURL) { openURL(url) }
-                } label: {
-                    Label("Open AI Studio", systemImage: "arrow.up.forward.app")
-                }
-                SecureField("Your key", text: $geminiKey)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { checkGemini() }
+                openAIStudioButton
+                keyField
                 Button("Paste") {
-                    if let s = NSPasteboard.general.string(forType: .string) {
-                        geminiKey = s.trimmingCharacters(in: .whitespacesAndNewlines)
-                        checkGemini()
-                    }
+                    if let s = NSPasteboard.general.string(forType: .string) { useGeminiKey(s) }
                 }
             }
+            #else
+            openAIStudioButton
+            HStack(spacing: 8) {
+                keyField
+                // The system Paste button reads the clipboard without the
+                // "Allow Paste" prompt.
+                PasteButton(payloadType: String.self) { strings in
+                    if let s = strings.first { useGeminiKey(s) }
+                }
+                .labelStyle(.titleOnly)
+            }
+            #endif
             geminiStatus
             Text("Google's free tier may use your requests to improve its models.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
+    }
+
+    private var openAIStudioButton: some View {
+        Button {
+            if let url = URL(string: LLMProviderKind.gemini.apiKeyURL) { openURL(url) }
+        } label: {
+            Label("Open AI Studio", systemImage: "arrow.up.forward.app")
+        }
+    }
+
+    private var keyField: some View {
+        SecureField("Your key", text: $geminiKey)
+            .textFieldStyle(.roundedBorder)
+            .onSubmit { checkGemini() }
+    }
+
+    private func useGeminiKey(_ raw: String) {
+        geminiKey = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        checkGemini()
+    }
+
+    private static var deviceIcon: String {
+        #if os(macOS)
+        "laptopcomputer"
+        #else
+        "iphone"
+        #endif
     }
 
     @ViewBuilder
@@ -245,14 +307,18 @@ struct AISetupView: View {
 /// users to the app after they create an account, so offer to reopen the page.
 struct OpenRouterReopenHint: View {
     var body: some View {
+        // On iPhone the sign-in sheet covers this hint; closing it cancels and
+        // "Sign in" starts over (see the OpenRouter card).
+        #if os(macOS)
         HStack(spacing: 6) {
             Text("Just created an account?")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Button("Open sign-in again") { OpenRouterAuth.reopenSignInPage() }
-                .buttonStyle(.link)
+                .linkButtonStyle()
                 .font(.caption)
         }
+        #endif
     }
 }
 

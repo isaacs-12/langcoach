@@ -97,22 +97,46 @@ struct PaneHeader<Trailing: View>: View {
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
+        // One row when the whole title and the buttons fit; otherwise the buttons
+        // drop below the title (a phone), instead of squeezing both until button
+        // labels wrap letter by letter and the title is cut to "Travel…".
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                titleBlock(titleLines: 1)
+                Spacer(minLength: 8)
+                buttons
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                titleBlock(titleLines: 2)
+                buttons
+            }
+        }
+    }
+
+    private func titleBlock(titleLines: Int) -> some View {
         HStack(spacing: 12) {
             IconTile(systemImage: systemImage, size: 40)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.system(.title2, design: .rounded).weight(.bold))
-                    .lineLimit(1)
+                    .lineLimit(titleLines)
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(titleLines)
                 }
             }
-            Spacer(minLength: 8)
+        }
+    }
+
+    private var buttons: some View {
+        // fixedSize keeps each label on one line. (Not .lineLimit(1): that is
+        // environment, and would leak into popovers the buttons present.)
+        HStack(spacing: 10) {
             trailing()
         }
+        .fixedSize(horizontal: true, vertical: false)
     }
 }
 
@@ -276,7 +300,9 @@ struct FlowLayout: Layout {
         var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, widest: CGFloat = 0
         for (index, subview) in subviews.enumerated() {
             let size = subview.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > maxWidth {
+            // The 1pt slack keeps a row that exactly fit when measured from
+            // wrapping when it's placed in pixel-rounded bounds.
+            if x > 0, x + size.width > maxWidth + 1 {
                 x = 0
                 y += rowHeight + spacing
                 rowHeight = 0
@@ -310,5 +336,198 @@ struct StatBadge: View {
         .padding(.horizontal, 14)
         .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(tint.opacity(0.14), lineWidth: 1))
+    }
+}
+
+// MARK: - Shared practice controls
+
+/// Speaks a Korean string with the on-device voice.
+struct SpeakButton: View {
+    var text: String
+    var size: Font = .body
+
+    var body: some View {
+        Button {
+            Speaker.shared.speak(text)
+        } label: {
+            Image(systemName: "speaker.wave.2.fill")
+                .font(size)
+                .foregroundStyle(Theme.accent)
+                .padding(6)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Hear it")
+        .accessibilityLabel("Hear it spoken")
+    }
+}
+
+/// A slim banner explaining why AI coaching is unavailable or degraded right
+/// now — and what still works — shown at the top of AI-backed screens.
+struct AIStatusBanner: View {
+    @Environment(Coach.self) private var coach
+    @Environment(AppNavigator.self) private var navigator
+
+    var body: some View {
+        switch coach.readiness {
+        case .ready:
+            EmptyView()
+        case .onDevice:
+            row(icon: "iphone.gen3", tint: Theme.accent,
+                text: coach.providerKind == .onDevice
+                    ? "Using on-device AI."
+                    : "Offline — using on-device AI. Replies are simpler than usual.",
+                action: nil)
+        case .offline:
+            row(icon: "wifi.slash", tint: Theme.warning,
+                text: "You're offline, so AI coaching is paused. Flashcards, drills and saved sentences still work.",
+                action: nil)
+        case .notConfigured:
+            row(icon: "sparkles", tint: Theme.warning,
+                text: "Set up AI coaching to chat and get graded feedback.",
+                action: ("Set up", { coach.isShowingSetup = true }))
+        }
+    }
+
+    private func row(icon: String, tint: Color, text: String, action: (String, () -> Void)?) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon).foregroundStyle(tint)
+            Text(text).font(.footnote).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            if let action {
+                Button(action.0, action: action.1)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+        }
+        .padding(.horizontal).padding(.vertical, 9)
+        .frame(maxWidth: .infinity)
+        .background(tint.opacity(0.12))
+    }
+}
+
+/// A pill-shaped chip button. Filled with the accent when selected.
+struct ChipStyle: ButtonStyle {
+    var selected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.caption.weight(.medium))
+            .lineLimit(1)
+            .padding(.vertical, 6)
+            .padding(.horizontal, 12)
+            .background(
+                selected ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.primary.opacity(0.07)),
+                in: Capsule()
+            )
+            .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+            .opacity(configuration.isPressed ? 0.7 : 1)
+    }
+}
+
+/// A rounded text-field look shared by the practice screens.
+struct SoftFieldStyle: ViewModifier {
+    var corner: CGFloat = 11
+
+    func body(content: Content) -> some View {
+        content
+            .textFieldStyle(.plain)
+            .padding(.vertical, 10).padding(.horizontal, 13)
+            .background(.background.secondary, in: RoundedRectangle(cornerRadius: corner, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: corner, style: .continuous).strokeBorder(Color.primary.opacity(0.07)))
+    }
+}
+
+extension View {
+    func softField(corner: CGFloat = 11) -> some View { modifier(SoftFieldStyle(corner: corner)) }
+}
+
+/// The close button + title + trailing content bar used by full-screen sessions.
+struct SessionTopBar<Trailing: View>: View {
+    var title: String
+    var subtitle: String
+    @ViewBuilder var trailing: () -> Trailing
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .foregroundStyle(.secondary)
+                    .font(.title2)
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(.cancelAction)
+            .accessibilityLabel("Close")
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.headline).lineLimit(1)
+                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            trailing()
+        }
+        .padding()
+    }
+}
+
+// MARK: - Brand mark
+
+/// The blue half of a taegeuk: the lower half-disc with the S-curve cut into it.
+private struct TaegeukBlue: Shape {
+    func path(in rect: CGRect) -> Path {
+        let r = min(rect.width, rect.height) / 2
+        let c = CGPoint(x: rect.midX, y: rect.midY)
+        var path = Path()
+        path.move(to: CGPoint(x: c.x - r, y: c.y))
+        // Note: with SwiftUI's flipped y-axis, `clockwise: true` sweeps toward
+        // decreasing angles.
+        path.addArc(center: c, radius: r, startAngle: .degrees(180), endAngle: .degrees(0), clockwise: true)
+        path.addArc(center: CGPoint(x: c.x + r / 2, y: c.y), radius: r / 2,
+                    startAngle: .degrees(0), endAngle: .degrees(180), clockwise: true)
+        path.addArc(center: CGPoint(x: c.x - r / 2, y: c.y), radius: r / 2,
+                    startAngle: .degrees(0), endAngle: .degrees(180), clockwise: false)
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// The app's mark, drawn to match the app icon: the letter ㅎ with a taegeuk
+/// (the red-and-blue circle of the Korean flag) as its ring.
+struct BrandMark: View {
+    var size: CGFloat = 40
+
+    private static let ink = Color(red: 0.10, green: 0.11, blue: 0.17)
+    private static let paper = Color(red: 0.98, green: 0.98, blue: 0.97)
+    private static let red = Color(red: 0.80, green: 0.18, blue: 0.23)
+    private static let blue = Color(red: 0.0, green: 0.28, blue: 0.63)
+
+    var body: some View {
+        // Proportions follow the 1024-pt icon artwork.
+        let unit = size / 1024
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
+                .fill(Self.paper)
+            Capsule().fill(Self.ink)
+                .frame(width: 268 * unit, height: 104 * unit)
+                .position(x: 512 * unit, y: 236 * unit)
+            Capsule().fill(Self.ink)
+                .frame(width: 548 * unit, height: 104 * unit)
+                .position(x: 512 * unit, y: 392 * unit)
+            ZStack {
+                Circle().fill(Self.red)
+                TaegeukBlue().fill(Self.blue)
+            }
+            .rotationEffect(.degrees(33))
+            .frame(width: 392 * unit, height: 392 * unit)
+            .position(x: 512 * unit, y: 652 * unit)
+        }
+        .frame(width: size, height: size)
+        .overlay(
+            RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        )
+        .accessibilityHidden(true)
     }
 }

@@ -1,6 +1,5 @@
 import SwiftUI
 import SwiftData
-import AppKit
 
 /// "Korean check": runs the fixed Korean test set against the active provider
 /// and compares recent runs side by side. Opened from Settings → Tools.
@@ -51,8 +50,14 @@ struct KoreanEvalView: View {
                 detail
             }
         }
+        #if os(macOS)
         .padding(20)
-        .frame(minWidth: 760, minHeight: 620)
+        #else
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .inlineNavigationTitle()
+        #endif
+        .macMinFrame(width: 760, height: 620)
         .navigationTitle("Korean check")
     }
 
@@ -60,37 +65,54 @@ struct KoreanEvalView: View {
 
     @ViewBuilder
     private var header: some View {
+        #if os(macOS)
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Korean check").font(.title2.weight(.semibold))
-                Text("Testing \(coach.providerKind.displayName) · \(coach.providerKind == .apple ? "on-device" : "\(coach.model) / \(coach.quickModel)"). Switch providers in Settings to compare.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                testingLine
             }
             Spacer()
-            if runner.isRunning {
-                ProgressView(value: Double(runner.completed), total: Double(max(plannedCount, 1)))
-                    .frame(width: 140)
-                Text("\(runner.completed)/\(plannedCount)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                Button("Stop") { runner.cancel() }
-            } else {
-                Button {
-                    selectedRunID = nil
-                    runner.start(coach: coach, extra: lessonCases)
-                } label: {
-                    Label("Run \(plannedCount) tests", systemImage: "play.fill")
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(!coach.isReady)
-            }
+            runControls
         }
+        #else
+        // iPhone: the title is in the nav bar; controls go under the description.
+        VStack(alignment: .leading, spacing: 10) {
+            testingLine
+            HStack(spacing: 12) { runControls }
+        }
+        #endif
         if usesFreeQuota && !runner.isRunning {
             Label("This uses about \(plannedCount) requests. Free OpenRouter models allow about 50 a day, so the check may stop partway and use up today's free requests.",
                   systemImage: "exclamationmark.triangle.fill")
                 .font(.caption)
                 .foregroundStyle(Theme.warning)
+        }
+    }
+
+    private var testingLine: some View {
+        Text("Testing \(coach.providerKind.displayName) · \(coach.providerKind == .onDevice ? "on-device" : "\(coach.model) / \(coach.quickModel)"). Switch providers in Settings to compare.")
+            .font(.callout)
+            .foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder
+    private var runControls: some View {
+        if runner.isRunning {
+            ProgressView(value: Double(runner.completed), total: Double(max(plannedCount, 1)))
+                .frame(width: 140)
+            Text("\(runner.completed)/\(plannedCount)")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+            Button("Stop") { runner.cancel() }
+        } else {
+            Button {
+                selectedRunID = nil
+                runner.start(coach: coach, extra: lessonCases)
+            } label: {
+                Label("Run \(plannedCount) tests", systemImage: "play.fill")
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(!coach.canUseAI)
         }
     }
 
@@ -103,7 +125,7 @@ struct KoreanEvalView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 520)
-            if !coach.isReady {
+            if !coach.canUseAI {
                 Text("Set up a provider first.").font(.callout).foregroundStyle(Theme.warning)
             }
         }
@@ -124,7 +146,7 @@ struct KoreanEvalView: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(run.provider).font(.caption.weight(.semibold))
-                                Text(run.provider == LLMProviderKind.apple.displayName ? "on-device" : run.quickModel)
+                                Text(run.provider == LLMProviderKind.onDevice.displayName ? "on-device" : run.quickModel)
                                     .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                             }
                             .padding(.vertical, 3).padding(.horizontal, 6)
@@ -172,56 +194,76 @@ struct KoreanEvalView: View {
     @ViewBuilder
     private var detail: some View {
         if let run = selectedRun {
+            #if os(macOS)
             HStack {
                 Text(run.title).font(.headline).lineLimit(1)
                 Text(run.date.formatted(date: .abbreviated, time: .shortened))
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                if copied {
-                    Label("Copied", systemImage: "checkmark").font(.caption).foregroundStyle(Theme.success)
-                }
-                Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(run.markdown, forType: .string)
-                    copied = true
-                    Task { try? await Task.sleep(nanoseconds: 1_500_000_000); copied = false }
-                } label: {
-                    Label("Copy report", systemImage: "doc.on.doc")
-                }
-                .help("Copies a Markdown report with every output, for a tutor to review")
-                if runner.runs.contains(where: { $0.id == run.id }) {
-                    Button(role: .destructive) {
-                        runner.delete(run)
-                        selectedRunID = nil
-                    } label: {
-                        Image(systemName: "trash")
-                    }
-                    .help("Delete this run")
-                }
+                runActions(run)
             }
-            List(run.results) { r in
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: r.passed ? "checkmark.circle.fill" : "xmark.circle.fill")
-                        .foregroundStyle(r.passed ? Theme.success : Theme.danger)
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text(r.category.rawValue).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                            Text(r.label).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                        Text(r.output.isEmpty ? "—" : r.output)
-                            .font(.callout)
-                            .textSelection(.enabled)
-                        if !r.detail.isEmpty {
-                            Text(r.detail).font(.caption).foregroundStyle(Theme.danger)
-                        }
-                    }
+            #else
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(run.title).font(.headline).lineLimit(1)
                     Spacer()
-                    Text(String(format: "%.1fs", r.seconds))
-                        .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                    Text(run.date.formatted(date: .abbreviated, time: .shortened))
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                .padding(.vertical, 2)
+                HStack(spacing: 12) { runActions(run) }
             }
-            .listStyle(.inset)
+            #endif
+            results(run)
         }
+    }
+
+    @ViewBuilder
+    private func runActions(_ run: EvalRun) -> some View {
+        if copied {
+            Label("Copied", systemImage: "checkmark").font(.caption).foregroundStyle(Theme.success)
+        }
+        Button {
+            Clipboard.copy(run.markdown)
+            copied = true
+            Task { try? await Task.sleep(nanoseconds: 1_500_000_000); copied = false }
+        } label: {
+            Label("Copy report", systemImage: "doc.on.doc")
+        }
+        .help("Copies a Markdown report with every output, for a tutor to review")
+        if runner.runs.contains(where: { $0.id == run.id }) {
+            Button(role: .destructive) {
+                runner.delete(run)
+                selectedRunID = nil
+            } label: {
+                Image(systemName: "trash")
+            }
+            .help("Delete this run")
+        }
+    }
+
+    private func results(_ run: EvalRun) -> some View {
+        List(run.results) { r in
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: r.passed ? "checkmark.circle.fill" : "xmark.circle.fill")
+                    .foregroundStyle(r.passed ? Theme.success : Theme.danger)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(r.category.rawValue).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        Text(r.label).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Text(r.output.isEmpty ? "—" : r.output)
+                        .font(.callout)
+                        .textSelection(.enabled)
+                    if !r.detail.isEmpty {
+                        Text(r.detail).font(.caption).foregroundStyle(Theme.danger)
+                    }
+                }
+                Spacer()
+                Text(String(format: "%.1fs", r.seconds))
+                    .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 2)
+        }
+        .listStyle(.inset)
     }
 }

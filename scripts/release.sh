@@ -9,8 +9,9 @@
 # What it does, in order:
 #   1. Preflight: clean tree, tooling, Developer ID cert, notary profile, gh auth.
 #   2. Compute the next version from git tags (or use $VERSION).
-#   3. Build Release, signed with your Developer ID Application identity
-#      (hardened runtime is already on via ENABLE_HARDENED_RUNTIME).
+#   3. Archive Release and export it signed with your Developer ID Application
+#      identity (hardened runtime is already on via ENABLE_HARDENED_RUNTIME),
+#      with the iCloud entitlement and its provisioning profile.
 #   4. Notarize with Apple (notarytool, keychain profile "$NOTARY_PROFILE"),
 #      then staple the ticket so the app opens with no warnings offline.
 #   5. Tag vX.Y.Z, push, and create a GitHub release with LangCoach.zip attached.
@@ -21,6 +22,9 @@
 #   - xcrun notarytool store-credentials langcoach-notary \
 #       --apple-id <apple-id> --team-id <TEAMID> --password <app-specific-password>
 #   - gh auth login
+#   - The iCloud container and capabilities registered for the app ID
+#     (docs/SETUP.md, "iCloud sync"), and the CloudKit schema deployed to
+#     Production.
 #
 set -euo pipefail
 
@@ -88,22 +92,53 @@ BUILD_NUMBER="$(git rev-list --count HEAD)"
 bold "==> Releasing LangCoach $VERSION (build $BUILD_NUMBER, team $TEAM_ID)"
 
 # -------------------------------------------------------------------- build
-bold "==> Building signed Release"
+# Archive + export rather than a plain `build`: the app carries the iCloud
+# (CloudKit) and push entitlements, which Developer ID builds may only use with
+# a provisioning profile. Automatic signing with -allowProvisioningUpdates lets
+# Xcode create/fetch that profile; exporting with method "developer-id"
+# re-signs with the Developer ID certificate and switches CloudKit to the
+# Production environment.
+bold "==> Archiving signed Release"
 rm -rf "$BUILD_DIR"
+mkdir -p "$BUILD_DIR"
+ARCHIVE="$BUILD_DIR/LangCoach.xcarchive"
 xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
-  -destination 'platform=macOS' -derivedDataPath "$BUILD_DIR" clean build \
+  -destination 'generic/platform=macOS' -derivedDataPath "$BUILD_DIR/DerivedData" \
+  -archivePath "$ARCHIVE" -allowProvisioningUpdates clean archive \
   MARKETING_VERSION="$VERSION" \
   CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
-  CODE_SIGN_STYLE=Manual \
-  CODE_SIGN_IDENTITY="Developer ID Application" \
+  CODE_SIGN_STYLE=Automatic \
   DEVELOPMENT_TEAM="$TEAM_ID" \
-  OTHER_CODE_SIGN_FLAGS="--timestamp" \
-  | grep -E '^(\*\*|error|warning|note: Signing)' || true
+  | grep -E '^(\*\*|error|warning: unable|note: Signing)' || true
+[ -d "$ARCHIVE" ] || die "archive failed — re-run without the grep filter to see full output"
 
-APP="$BUILD_DIR/Build/Products/Release/$APP_NAME"
-[ -d "$APP" ] || die "build failed — $APP not found (re-run without the grep filter to see full output)"
+bold "==> Exporting with Developer ID"
+EXPORT_OPTIONS="$BUILD_DIR/ExportOptions.plist"
+cat > "$EXPORT_OPTIONS" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>method</key>
+	<string>developer-id</string>
+	<key>signingStyle</key>
+	<string>automatic</string>
+	<key>teamID</key>
+	<string>$TEAM_ID</string>
+	<key>iCloudContainerEnvironment</key>
+	<string>Production</string>
+</dict>
+</plist>
+PLIST
+xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportPath "$BUILD_DIR/export" \
+  -exportOptionsPlist "$EXPORT_OPTIONS" -allowProvisioningUpdates \
+  | grep -E '^(\*\*|error)' || true
 
+APP="$BUILD_DIR/export/$APP_NAME"
+[ -d "$APP" ] || die "export failed — $APP not found (re-run without the grep filter to see full output)"
 codesign --verify --strict --deep "$APP" || die "code signature verification failed"
+codesign -d --entitlements - "$APP" 2>/dev/null | grep -q 'icloud-services' \
+  || die "the exported app is missing its iCloud entitlement — sync would silently be off. See docs/SETUP.md."
 
 # ---------------------------------------------------------------- notarize
 bold "==> Notarizing (this usually takes a minute or two)"

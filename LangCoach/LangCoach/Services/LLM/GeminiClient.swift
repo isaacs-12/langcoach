@@ -6,10 +6,9 @@ struct GeminiClient: LLMClient {
 
     func send(system: String, messages: [ChatMessage], temperature: Double?) async throws -> String {
         let urlString = "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent"
-        guard var components = URLComponents(string: urlString) else {
+        guard let components = URLComponents(string: urlString) else {
             throw LLMError.badResponse("invalid URL")
         }
-        components.queryItems = [URLQueryItem(name: "key", value: apiKey)]
         guard let url = components.url else { throw LLMError.badResponse("invalid URL") }
 
         let contents: [[String: Any]] = messages.map { msg in
@@ -28,9 +27,11 @@ struct GeminiClient: LLMClient {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        // Header, not `?key=` — query strings end up in proxy and server logs.
+        request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await HTTPHelper.session.data(for: request)
         try HTTPHelper.validate(response, data: data)
 
         guard

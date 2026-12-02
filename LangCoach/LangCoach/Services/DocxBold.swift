@@ -1,8 +1,9 @@
+#if os(macOS)
 import Foundation
 import AppKit
-import Compression
 
-/// Restores bold that AppKit's .docx importer drops.
+/// Restores bold that AppKit's .docx importer drops. (iOS reads .docx itself in
+/// `DocxReader`, which keeps bold, so this is Mac-only.)
 ///
 /// Google Docs exports Korean runs in "Arial Unicode MS", which has no bold face
 /// on macOS, so `NSAttributedString(…officeOpenXML…)` silently imports them as
@@ -13,7 +14,7 @@ enum DocxBold {
 
     /// Re-applies the document's direct bold formatting to `attr`.
     static func restore(in attr: NSMutableAttributedString, docx data: Data) {
-        guard let xml = ZipReader.entry(named: "word/document.xml", in: data) else { return }
+        guard let xml = try? ZipReader(data).entry(named: "word/document.xml") else { return }
         let parser = RunParser()
         let xmlParser = XMLParser(data: xml)
         xmlParser.delegate = parser
@@ -82,56 +83,4 @@ enum DocxBold {
         }
     }
 }
-
-/// Just enough ZIP reading to pull one entry out of a .docx (stored or
-/// deflated entries; no ZIP64, encryption, or spanning — which .docx never uses).
-enum ZipReader {
-    static func entry(named target: String, in zip: Data) -> Data? {
-        let bytes = [UInt8](zip)
-        func u16(_ o: Int) -> Int { o + 1 < bytes.count ? Int(bytes[o]) | Int(bytes[o + 1]) << 8 : 0 }
-        func u32(_ o: Int) -> Int { o + 3 < bytes.count ? u16(o) | u16(o + 2) << 16 : 0 }
-
-        // End-of-central-directory record: scan back past an optional comment.
-        guard bytes.count >= 22 else { return nil }
-        var eocd = -1
-        for o in stride(from: bytes.count - 22, through: max(0, bytes.count - 22 - 65_535), by: -1)
-        where u32(o) == 0x0605_4B50 {
-            eocd = o
-            break
-        }
-        guard eocd >= 0 else { return nil }
-
-        var p = u32(eocd + 16)
-        for _ in 0..<u16(eocd + 10) {
-            guard u32(p) == 0x0201_4B50 else { return nil }
-            let method = u16(p + 10)
-            let compressedSize = u32(p + 20)
-            let size = u32(p + 24)
-            let nameLength = u16(p + 28)
-            let next = p + 46 + nameLength + u16(p + 30) + u16(p + 32)
-            let name = String(decoding: bytes[(p + 46)..<min(p + 46 + nameLength, bytes.count)], as: UTF8.self)
-            if name == target {
-                let local = u32(p + 42)
-                guard u32(local) == 0x0403_4B50 else { return nil }
-                let start = local + 30 + u16(local + 26) + u16(local + 28)
-                guard start + compressedSize <= bytes.count else { return nil }
-                let payload = Array(bytes[start..<(start + compressedSize)])
-                switch method {
-                case 0: return Data(payload)
-                case 8: return inflate(payload, size: size)
-                default: return nil
-                }
-            }
-            p = next
-        }
-        return nil
-    }
-
-    /// Raw DEFLATE (Apple's COMPRESSION_ZLIB is headerless RFC 1951, as ZIP uses).
-    private static func inflate(_ input: [UInt8], size: Int) -> Data? {
-        guard size > 0 else { return Data() }
-        var output = [UInt8](repeating: 0, count: size)
-        let written = compression_decode_buffer(&output, size, input, input.count, nil, COMPRESSION_ZLIB)
-        return written == size ? Data(output) : nil
-    }
-}
+#endif

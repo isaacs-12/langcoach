@@ -1,30 +1,29 @@
-import SwiftUI
 import SwiftData
+import SwiftUI
 import UniformTypeIdentifiers
 
 struct LibraryView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.openWindow) private var openWindow
-    @Environment(Coach.self) private var coach
+    @Environment(AppNavigator.self) private var navigator
+    @Environment(NoteProcessor.self) private var processor
     @Environment(GoogleAuth.self) private var googleAuth
+    @Environment(DriveSync.self) private var driveSync
+    #if os(macOS)
     @Environment(NotesFolderManager.self) private var folderManager
+    #endif
+
     @Query(sort: \StudyDocument.importedAt, order: .reverse) private var documents: [StudyDocument]
     @Query private var folders: [NoteFolder]
-
-    /// What the (single) file picker is currently choosing. SwiftUI only honors
-    /// one `.fileImporter` per view, so files and folders share one importer whose
-    /// content types and result handling switch on this.
-    private enum PickTarget { case files, folder }
 
     @State private var selection: Set<StudyDocument> = []
     /// How notes are ordered in every list (top level and inside folders).
     @AppStorage("libraryNoteSort") private var noteSort: NoteSortOrder = .dateDesc
-    @State private var pickTarget: PickTarget = .files
-    @State private var picking = false
+    /// Every note on one dated timeline (default), or the folder tree.
+    @AppStorage("libraryLayout") private var layout: LibraryLayout = .timeline
+    @State private var importing = false
+    @State private var pasting = false
     @State private var importError: String?
-    @State private var extracting: StudyDocument?
-    /// IDs of documents currently having their study memory distilled.
-    @State private var distilling: Set<PersistentIdentifier> = []
     /// Expanded folder IDs (session-only disclosure state).
     @State private var expandedFolders: Set<PersistentIdentifier> = []
     @State private var drag = DragContext()
@@ -32,6 +31,7 @@ struct LibraryView: View {
     @State private var renameText = ""
     @State private var pendingDeleteFolder: NoteFolder?
     @State private var rootDropTargeted = false
+    @State private var search = ""
 
     /// Top-level folders, sorted by name.
     private var rootFolders: [NoteFolder] {
@@ -45,64 +45,48 @@ struct LibraryView: View {
         noteSort.sorted(documents.filter { $0.folder == nil })
     }
 
+    private var searchResults: [StudyDocument] {
+        let query = search.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { return [] }
+        return noteSort.sorted(documents.filter {
+            $0.title.localizedCaseInsensitiveContains(query) || $0.text.localizedCaseInsensitiveContains(query)
+        })
+    }
+
     var body: some View {
+        @Bindable var navigator = navigator
         Group {
             if documents.isEmpty && folders.isEmpty {
-                CalloutView(
-                    systemImage: "tray.and.arrow.down.fill",
-                    title: "Import your class notes",
-                    message: "Export your Korean lessons from Google Docs (File ▸ Download ▸ .docx, PDF, or plain text) and import them here. The text is stored locally so you can study offline.",
-                    actionTitle: "Import notes…",
-                    action: { pick(.files) },
-                    secondaryActionTitle: "Or link a notes folder…",
-                    secondaryAction: { pick(.folder) }
-                )
+                emptyState
             } else {
-                HSplitView {
-                    docList
-                        .frame(minWidth: 240, idealWidth: 280, maxWidth: 360)
-                    docDetail
-                        .frame(minWidth: 360, maxWidth: .infinity)
-                }
+                content
             }
         }
         .navigationTitle("Library")
         .toolbar {
-            if !documents.isEmpty {
-                ToolbarItem(placement: .primaryAction) {
-                    sortMenu
-                }
-            }
-            ToolbarItem(placement: .primaryAction) {
-                folderMenu
-            }
+            ToolbarItem(placement: .primaryAction) { addMenu }
             ToolbarItem(placement: .primaryAction) {
                 Button {
-                    createFolder(parent: nil)
+                    navigator.showingSources = true
                 } label: {
-                    Label("New Folder", systemImage: "folder.badge.plus")
+                    Label("Sync & sources", systemImage: sourcesIcon)
                 }
-                .help("Create a new folder to organize your notes")
+                .help("See where your notes come from and when they last synced")
             }
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    pick(.files)
-                } label: {
-                    Label("Import", systemImage: "plus")
-                }
-                .help("Import notes from your file system")
-            }
+            ToolbarItem(placement: .primaryAction) { viewMenu }
         }
         .fileImporter(
-            isPresented: $picking,
-            allowedContentTypes: pickTarget == .folder ? [.folder] : DocumentImporter.allowedContentTypes,
-            allowsMultipleSelection: pickTarget == .files
+            isPresented: $importing,
+            allowedContentTypes: DocumentImporter.allowedContentTypes,
+            allowsMultipleSelection: true
         ) { result in
-            switch pickTarget {
-            case .files: handleImport(result)
-            case .folder: handleFolderLink(result)
+            switch result {
+            case .failure(let error): importError = error.localizedDescription
+            case .success(let urls): importFiles(urls)
             }
         }
+        .sheet(isPresented: $navigator.showingSources) { SourcesView() }
+        .sheet(isPresented: $pasting) { PasteNoteSheet() }
         .alert("Import problem", isPresented: Binding(
             get: { importError != nil },
             set: { if !$0 { importError = nil } }
@@ -110,9 +94,6 @@ struct LibraryView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(importError ?? "")
-        }
-        .sheet(item: $extracting) { doc in
-            VocabExtractionSheet(document: doc)
         }
         .alert("Rename folder", isPresented: Binding(
             get: { renamingFolder != nil },
@@ -137,6 +118,7 @@ struct LibraryView: View {
                 get: { pendingDeleteFolder != nil },
                 set: { if !$0 { pendingDeleteFolder = nil } }
             ),
+            titleVisibility: .visible,
             presenting: pendingDeleteFolder
         ) { folder in
             Button("Delete Folder", role: .destructive) {
@@ -150,148 +132,157 @@ struct LibraryView: View {
         }
     }
 
-    private var sortMenu: some View {
-        Menu {
-            Picker("Sort notes by", selection: $noteSort) {
-                ForEach(NoteSortOrder.allCases) { order in
-                    Text(order.label).tag(order)
-                }
-            }
-            .pickerStyle(.inline)
-        } label: {
-            Label("Sort notes", systemImage: "arrow.up.arrow.down")
-        }
-        .help("Change how notes are ordered")
+    private var sourcesIcon: String {
+        if driveSync.status == .needsSignIn { return "exclamationmark.arrow.triangle.2.circlepath" }
+        return "arrow.triangle.2.circlepath"
     }
 
-    @ViewBuilder
-    private var folderMenu: some View {
-        Menu {
-            if folderManager.isLinked {
-                Section(folderManager.folderName ?? "Linked folder") {
-                    Button {
-                        Task { await folderManager.sync() }
-                    } label: {
-                        Label("Sync now", systemImage: "arrow.triangle.2.circlepath")
-                    }
-                    .disabled(folderManager.isSyncing)
-                    Button(role: .destructive) {
-                        folderManager.unlink()
-                    } label: {
-                        Label("Unlink folder", systemImage: "xmark.circle")
-                    }
-                }
-            } else {
-                Button {
-                    pick(.folder)
-                } label: {
-                    Label("Link notes folder…", systemImage: "folder.badge.plus")
-                }
-            }
+    // MARK: - Empty state
 
-            if googleAuth.isConfigured {
-                Divider()
-                googleAccountSection
-            }
-        } label: {
-            Label("Notes folder", systemImage: folderManager.isLinked ? "folder.fill" : "folder.badge.gearshape")
-        }
-        .help(folderManager.isLinked
-              ? "Linked to \(folderManager.folderName ?? "a folder") — notes sync automatically"
-              : "Link a folder to import and auto-sync its notes")
-    }
-
-    /// Google sign-in controls — only shown when an OAuth client ID is configured.
-    /// Signing in lets the app read *private* Google Docs (.gdoc shortcuts) from a
-    /// linked Drive folder.
-    @ViewBuilder
-    private var googleAccountSection: some View {
-        Section("Google Drive") {
-            if googleAuth.isSignedIn {
-                if let email = googleAuth.email {
-                    Text(email).foregroundStyle(.secondary)
-                }
-                Button {
-                    Task { await folderManager.sync() }
-                } label: {
-                    Label("Import private Google Docs", systemImage: "lock.open")
-                }
-                .disabled(!folderManager.isLinked || folderManager.isSyncing)
-                Button(role: .destructive) {
-                    googleAuth.signOut()
-                } label: {
-                    Label("Sign out of Google", systemImage: "person.crop.circle.badge.xmark")
-                }
-            } else {
-                Button {
-                    signInToGoogle()
-                } label: {
-                    Label("Sign in to Google…", systemImage: "person.crop.circle.badge.plus")
-                }
-            }
-        }
-    }
-
-    private func signInToGoogle() {
-        Task {
-            do {
-                try await googleAuth.signIn()
-                // Pull private docs from the linked folder now that we can.
-                if folderManager.isLinked { await folderManager.sync() }
-            } catch GoogleAuthError.cancelled {
-                // user dismissed — no-op
-            } catch {
-                importError = error.localizedDescription
-            }
-        }
-    }
-
-    private var docList: some View {
-        List(selection: $selection) {
-            // Top-level drop zone: drag a note or folder here to move it out of
-            // any folder. Doubles as a header anchoring the tree.
-            HStack(spacing: 6) {
-                Image(systemName: "tray.full")
-                    .foregroundStyle(.secondary)
-                Text("All Notes")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-            }
-            .padding(.vertical, 2)
-            .padding(.horizontal, 4)
-            .background(rootDropTargeted ? Theme.accent.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 6))
-            .onDrop(of: [.text], isTargeted: $rootDropTargeted) { _ in
-                guard !drag.items.isEmpty else { return false }
-                moveItems(drag.items, to: nil, context: context)
-                drag.items = []
-                return true
-            }
-
-            ForEach(rootFolders) { folder in
-                FolderRow(
-                    folder: folder, roots: rootFolders, selection: $selection,
-                    expanded: $expandedFolders, drag: drag, sort: noteSort,
-                    onRename: beginRename, onNewSubfolder: { createFolder(parent: $0) },
-                    onNewFolder: { createFolder(withSelection: $0) },
-                    onDelete: { pendingDeleteFolder = $0 },
-                    onOpen: openNote
+    private var emptyState: some View {
+        ScrollView {
+            VStack(spacing: 14) {
+                CalloutView(
+                    systemImage: "tray.and.arrow.down.fill",
+                    title: "Add your class notes",
+                    message: "Lang Coach turns your own lessons into flashcards, chats and translation drills. Notes you add on one device appear on your others through iCloud.",
+                    actionTitle: "Connect Google Drive…",
+                    action: { navigator.showingSources = true }
                 )
+                .frame(minHeight: 330)
+                Button { importing = true } label: {
+                    Label("Import files…", systemImage: "doc.badge.plus").frame(maxWidth: 260)
+                }
+                .buttonStyle(.bordered)
+                Button { pasting = true } label: {
+                    Label("Paste text…", systemImage: "doc.on.clipboard").frame(maxWidth: 260)
+                }
+                .buttonStyle(.bordered)
+                SyncStatusStrip()
+                    .frame(maxWidth: 420)
+                    .padding(.top, 8)
             }
-
-            ForEach(rootDocuments) { doc in
-                DocumentRow(doc: doc, roots: rootFolders, selection: $selection,
-                            drag: drag, onNewFolder: { createFolder(withSelection: $0) },
-                            onOpen: openNote)
-            }
+            .padding(.bottom, 30)
         }
     }
+
+    // MARK: - Layout
+
+    /// Notes beside the open note when there's room; a list that pushes
+    /// into the note when there isn't.
+    private var content: some View {
+        WidthReader { wide in
+            if wide {
+                ColumnSplit {
+                    VStack(spacing: 0) {
+                        SyncStatusStrip()
+                        refreshableList(wide: true)
+                    }
+                } detail: {
+                    docDetail
+                }
+            } else {
+                VStack(spacing: 0) {
+                    SyncStatusStrip()
+                    refreshableList(wide: false)
+                }
+            }
+        }
+        .navigationDestination(for: StudyDocument.self) { doc in
+            NoteDetailView(doc: doc)
+        }
+        #if os(macOS)
+        .dropDestination(for: URL.self) { urls, _ in
+            importFiles(urls)
+            return !urls.isEmpty
+        }
+        #endif
+    }
+
+    private func refreshableList(wide: Bool) -> some View {
+        docList(wide: wide).refreshable { await driveSync.sync() }
+    }
+
+    /// - Parameter wide: whether the list sits beside a detail pane. Only then
+    ///   does it track a selection; in a narrow (iPhone) list, a selection
+    ///   binding makes rows select instead of opening the note.
+    private func docList(wide: Bool) -> some View {
+        List(selection: wide ? $selection : nil) {
+            if !search.trimmingCharacters(in: .whitespaces).isEmpty {
+                if searchResults.isEmpty {
+                    Text("No notes match “\(search)”.").foregroundStyle(.secondary)
+                }
+                ForEach(searchResults) { doc in
+                    documentRow(doc, showsFolder: true)
+                }
+            } else if layout == .timeline {
+                ForEach(noteSort.sections(documents)) { section in
+                    if let title = section.title {
+                        Section(title) {
+                            ForEach(section.docs) { documentRow($0, showsFolder: true) }
+                        }
+                    } else {
+                        ForEach(section.docs) { documentRow($0, showsFolder: true) }
+                    }
+                }
+            } else {
+                #if os(macOS)
+                rootDropZone
+                #endif
+                ForEach(rootFolders) { folder in
+                    FolderRow(
+                        folder: folder, roots: rootFolders, selection: $selection,
+                        expanded: $expandedFolders, drag: drag, sort: noteSort,
+                        onRename: beginRename, onNewSubfolder: { createFolder(parent: $0) },
+                        onNewFolder: { createFolder(withSelection: $0) },
+                        onDelete: { pendingDeleteFolder = $0 },
+                        onOpen: openNote
+                    )
+                }
+                ForEach(rootDocuments) { doc in
+                    documentRow(doc)
+                }
+            }
+        }
+        .searchable(text: $search, prompt: "Search notes")
+    }
+
+    private func documentRow(_ doc: StudyDocument, showsFolder: Bool = false) -> some View {
+        DocumentRow(doc: doc, roots: rootFolders, showsFolder: showsFolder, selection: $selection,
+                    drag: drag, onNewFolder: { createFolder(withSelection: $0) },
+                    onOpen: openNote)
+    }
+
+    #if os(macOS)
+    /// Top-level drop zone: drag a note or folder here to move it out of any
+    /// folder. Doubles as a header anchoring the tree.
+    private var rootDropZone: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "tray.full")
+                .foregroundStyle(.secondary)
+            Text("All Notes")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Spacer()
+        }
+        .padding(.vertical, 2)
+        .padding(.horizontal, 4)
+        .background(rootDropTargeted ? Theme.accent.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .onDrop(of: [.text], isTargeted: $rootDropTargeted) { _ in
+            guard !drag.items.isEmpty else { return false }
+            moveItems(drag.items, to: nil, context: context)
+            drag.items = []
+            return true
+        }
+    }
+
+    #endif
 
     /// The note shown in the detail pane: the single selected note, or the
-    /// newest note when nothing is selected. Nil while several notes are selected.
+    /// most recent lesson when nothing is selected. Nil while several are selected.
     private var detailDoc: StudyDocument? {
         if selection.count == 1 { return selection.first }
-        if selection.isEmpty { return documents.first }
+        if selection.isEmpty { return documents.max { $0.lessonDate < $1.lessonDate } }
         return nil
     }
 
@@ -304,56 +295,8 @@ struct LibraryView: View {
                 message: "Drag them into a folder, or right-click to move or delete them together."
             )
         } else if let doc = detailDoc {
-            VStack(alignment: .leading, spacing: 0) {
-                PaneHeader(systemImage: "doc.text.fill",
-                           title: doc.title,
-                           subtitle: doc.sourceFilename) {
-                    Button {
-                        openNote(doc)
-                    } label: {
-                        Label("Open", systemImage: "arrow.up.forward.square")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
-                    .help("Open this note in its own reader window")
-                    Button {
-                        openWindow(id: "lesson-review", value: doc.persistentModelID)
-                    } label: {
-                        Label("Review lesson", systemImage: "graduationcap")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
-                    .help("Practice conversation and translation focused on this lesson")
-                    Button {
-                        extracting = doc
-                    } label: {
-                        Label("Extract vocab", systemImage: "sparkles")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .tint(Theme.accent)
-                }
-                .padding()
-                Divider()
-                if let data = doc.formattedData {
-                    // Give the memory a bounded, scrollable box so a long vocab list
-                    // neither clips nor collapses against the rich-text view below.
-                    memorySection(for: doc, capHeight: 300)
-                    RichTextView(data: data, paper: true)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 0) {
-                            memorySection(for: doc)
-                            Text(doc.text)
-                                .font(.body)
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding()
-                        }
-                    }
-                }
-            }
+            NoteDetailView(doc: doc)
+                .id(doc.persistentModelID)
         } else {
             CalloutView(
                 systemImage: "doc.text",
@@ -363,157 +306,60 @@ struct LibraryView: View {
         }
     }
 
-    // MARK: - Study memory
+    // MARK: - Menus
 
-    /// `capHeight` bounds the study-memory text to a scrollable box (used where the
-    /// section shares space with the rich-text view, so a long list can't clip).
-    @ViewBuilder
-    private func memorySection(for doc: StudyDocument, capHeight: CGFloat? = nil) -> some View {
-        let isDistilling = distilling.contains(doc.persistentModelID)
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: "brain.head.profile")
-                    .foregroundStyle(Theme.accent)
-                Text("Study memory")
-                    .font(.headline)
-                Spacer()
-                if isDistilling {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Button(doc.hasMemory ? "Regenerate" : "Generate") {
-                        distill(doc)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(!coach.isReady)
-                }
+    private var addMenu: some View {
+        Menu {
+            Button { importing = true } label: {
+                Label("Import Files…", systemImage: "doc.badge.plus")
             }
-            if doc.hasMemory {
-                let memoryText = Text(doc.studyMemory)
-                    .font(.callout)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if let capHeight {
-                    // minHeight floor keeps the box from collapsing to nothing next
-                    // to the greedy rich-text view; it scrolls when vocab is long.
-                    ScrollView { memoryText.padding(.trailing, 4) }
-                        .frame(minHeight: 160, maxHeight: capHeight)
-                } else {
-                    memoryText
-                }
-                if !doc.themes.isEmpty {
-                    Divider()
-                    Text("Conversation themes")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    FlowLayout(spacing: 6) {
-                        ForEach(doc.themes, id: \.self) { theme in
-                            Text(theme)
-                                .font(.caption.weight(.medium))
-                                .padding(.vertical, 4)
-                                .padding(.horizontal, 10)
-                                .background(Theme.accent.opacity(0.14), in: Capsule())
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            } else {
-                Text(coach.isReady
-                     ? "A compact summary used for translation and conversation practice. Generated automatically on import."
-                     : "Set up AI to distill this note into practice context.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            Button { pasting = true } label: {
+                Label("Paste Text…", systemImage: "doc.on.clipboard")
             }
+            Button { createFolder(parent: nil) } label: {
+                Label("New Folder", systemImage: "folder.badge.plus")
+            }
+            Divider()
+            Button { navigator.showingSources = true } label: {
+                Label("Google Drive & Sync…", systemImage: "arrow.triangle.2.circlepath")
+            }
+        } label: {
+            Label("Add", systemImage: "plus")
         }
-        .padding()
-        .background(Theme.accent.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
-        .padding([.horizontal, .top])
+        .help("Add notes or folders")
     }
 
-    private func distill(_ doc: StudyDocument) {
-        let id = doc.persistentModelID
-        guard coach.isReady, !distilling.contains(id) else { return }
-        distilling.insert(id)
-        // Prefer bold-annotated text so the distiller can prioritize what the
-        // student emphasized; fall back to plain text when there's no formatting.
-        let text = doc.formattedData.flatMap { DocumentImporter.boldAnnotatedText(fromRTF: $0) } ?? doc.text
-        Task {
-            do {
-                let memory = try await coach.distillNotes(text)
-                await MainActor.run {
-                    if !memory.isEmpty {
-                        doc.studyMemory = memory
-                        try? context.save()
-                    }
-                    distilling.remove(id)
-                }
-            } catch {
-                // Surface the failure instead of silently leaving an empty memory
-                // (which reads as "no vocab"). Retries already happened in Coach.
-                await MainActor.run {
-                    distilling.remove(id)
-                    importError = "Couldn't generate study memory for “\(doc.title)”: \(error.localizedDescription)"
+    private var viewMenu: some View {
+        Menu {
+            Picker("Show", selection: $layout) {
+                ForEach(LibraryLayout.allCases) { option in
+                    Label(option.label, systemImage: option.systemImage).tag(option)
                 }
             }
+            .pickerStyle(.inline)
+            Picker("Sort by", selection: $noteSort) {
+                ForEach(NoteSortOrder.allCases) { order in
+                    Text(order.label).tag(order)
+                }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Label("View options", systemImage: "line.3.horizontal.decrease.circle")
         }
+        .help("Show notes by date or by folder, and change their order")
     }
 
     // MARK: - Actions
 
-    /// Set what we're choosing, then present the shared file importer. Order
-    /// matters: `pickTarget` must be set before `picking` so the importer reads
-    /// the right content types when it presents.
-    private func pick(_ target: PickTarget) {
-        pickTarget = target
-        picking = true
-    }
-
-    private func handleImport(_ result: Result<[URL], Error>) {
-        switch result {
-        case .failure(let error):
-            importError = error.localizedDescription
-        case .success(let urls):
-            // `.gdoc` shortcuts require a network fetch, so importing is async.
-            Task { await importURLs(urls) }
-        }
-    }
-
-    @MainActor
-    private func importURLs(_ urls: [URL]) async {
-        var failures: [String] = []
-        var imported: [StudyDocument] = []
-        // Resolve a Google token once so private .gdoc shortcuts can be fetched.
-        let googleToken = await googleAuth.validAccessToken()
-        for url in urls {
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            do {
-                let (title, text, formatted) = try await DocumentImporter.load(from: url, googleToken: googleToken)
-                let doc = StudyDocument(title: title, sourceFilename: url.lastPathComponent, text: text, formattedData: formatted)
-                context.insert(doc)
-                selection = [doc]
-                imported.append(doc)
-            } catch {
-                failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
+    private func importFiles(_ urls: [URL]) {
+        Task {
+            // A Google token lets `.gdoc` shortcut files (macOS) resolve private docs.
+            let token = await googleAuth.validAccessToken()
+            let outcome = await processor.importFiles(urls, googleToken: token)
+            if let last = outcome.imported.last { selection = [last] }
+            if !outcome.failures.isEmpty {
+                importError = outcome.failures.joined(separator: "\n")
             }
-        }
-        try? context.save()
-        // Distill each new note into a compact study memory in the background.
-        if coach.isReady {
-            for doc in imported { distill(doc) }
-        }
-        if !failures.isEmpty {
-            importError = failures.joined(separator: "\n")
-        }
-    }
-
-    private func handleFolderLink(_ result: Result<[URL], Error>) {
-        switch result {
-        case .failure(let error):
-            importError = error.localizedDescription
-        case .success(let urls):
-            guard let url = urls.first else { return }
-            folderManager.chooseFolder(url)
         }
     }
 
@@ -550,9 +396,50 @@ struct LibraryView: View {
         renamingFolder = folder
     }
 
-    /// Open a note in its own standalone reader window (see the `note-reader`
-    /// `WindowGroup` in `LangCoachApp`). Re-opening the same note reuses its window.
+    /// Open a note in its own standalone reader window (macOS; see the
+    /// `note-reader` `WindowGroup` in `LangCoachApp`).
     private func openNote(_ doc: StudyDocument) {
+        #if os(macOS)
         openWindow(id: "note-reader", value: doc.persistentModelID)
+        #endif
+    }
+}
+
+/// A sheet for adding a note by pasting its text — the fastest way to get a
+/// lesson onto a phone.
+struct PasteNoteSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(NoteProcessor.self) private var processor
+
+    @State private var title = ""
+    @State private var text = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Title (e.g. Lesson 12)", text: $title)
+                Section("Note text") {
+                    TextEditor(text: $text)
+                        .frame(minHeight: 220)
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Paste a note")
+            .inlineNavigationTitle()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Add") {
+                        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                        processor.addNote(
+                            title: trimmedTitle.isEmpty ? "Note \(Date().formatted(date: .abbreviated, time: .omitted))" : trimmedTitle,
+                            text: text.trimmingCharacters(in: .whitespacesAndNewlines))
+                        dismiss()
+                    }
+                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+        .sheetFrame(width: 520, height: 480)
     }
 }

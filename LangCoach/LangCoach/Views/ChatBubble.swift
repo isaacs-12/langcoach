@@ -126,21 +126,3 @@ struct TypingIndicator: View {
         .onAppear { animating = true }
     }
 }
-
-struct APIKeyMissingBanner: View {
-    @Environment(Coach.self) private var coach
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
-            Text(coach.providerKind == .apple
-                 ? "Apple Intelligence isn't available. Choose another way to power coaching."
-                 : "Set up AI to enable coaching.").font(.callout)
-            Spacer()
-            Button("Set up…") { coach.isShowingSetup = true }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-        }
-        .padding(.horizontal).padding(.vertical, 10)
-        .background(Theme.warning.opacity(0.12))
-    }
-}

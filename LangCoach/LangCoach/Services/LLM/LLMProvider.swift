@@ -3,45 +3,66 @@ import Foundation
 /// A chat message exchanged with the model.
 struct ChatMessage: Identifiable, Equatable, Codable {
     enum Role: String, Codable { case user, assistant, system }
+
     var id = UUID()
     var role: Role
     var content: String
 }
 
+/// Which of the two cost tiers a request belongs to (see CLAUDE.md, "Two-tier
+/// model routing"): `chat` is the quality-sensitive conversation model, `quick`
+/// the cheap model for grading, generation and distillation.
+enum ModelTier: String {
+    case chat
+    case quick
+}
+
 enum LLMProviderKind: String, CaseIterable, Identifiable, Codable {
+    /// Lang Coach Cloud: the maintainer-hosted, budget-capped proxy. The app
+    /// holds only a revocable per-person token — never a provider API key.
+    case hosted
     case gemini
+    /// One key for many models, including free ones; the app can get the key by
+    /// OAuth sign-in (`OpenRouterAuth`), so nobody has to copy one.
     case openrouter
-    case apple
     case claude
     case openai
+    /// Apple's on-device model. No network, no key, no cost.
+    case onDevice
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
+        case .hosted: return "Lang Coach Cloud"
         case .gemini: return "Google Gemini"
         case .openrouter: return "OpenRouter"
-        case .apple: return "Apple Intelligence (on-device)"
         case .claude: return "Anthropic Claude"
         case .openai: return "OpenAI"
+        case .onDevice: return "On-device (Apple Intelligence)"
+        }
+    }
+
+    /// Whether the user supplies their own provider API key.
+    var usesAPIKey: Bool {
+        switch self {
+        case .gemini, .openrouter, .claude, .openai: return true
+        case .hosted, .onDevice: return false
         }
     }
 
     /// Keychain account name for this provider's key.
     var keychainAccount: String { "apikey.\(rawValue)" }
 
-    /// Whether this provider needs an API key. The on-device model runs locally
-    /// and is "ready" when Apple Intelligence is available instead.
-    var needsKey: Bool { self != .apple }
-
     /// The default high-quality model, used for conversation where output quality matters.
     var defaultModel: String {
         switch self {
-        case .gemini: return "gemini-2.5-flash"
+        case .gemini: return "gemini-3.8-flash"
         case .openrouter: return "google/gemma-4-31b-it:free"
-        case .apple: return AppleOnDevice.modelID
-        case .claude: return "claude-sonnet-4-6"
-        case .openai: return "gpt-4o"
+        case .claude: return "claude-sonnet-5-5"
+        case .openai: return "gpt-6.2-sol"
+        case .hosted: return "chat"
+        case .onDevice: return "on-device"
         }
     }
 
@@ -49,18 +70,19 @@ enum LLMProviderKind: String, CaseIterable, Identifiable, Codable {
     /// extraction, and note distillation where cost matters more than nuance.
     var defaultQuickModel: String {
         switch self {
-        case .gemini: return "gemini-2.5-flash-lite"
+        case .gemini: return "gemini-3.5-flash-lite"
         // Free models share a daily request cap, so both tiers use the same one.
         case .openrouter: return "google/gemma-4-31b-it:free"
-        case .apple: return AppleOnDevice.modelID
-        case .claude: return "claude-haiku-4-5-20251001"
-        case .openai: return "gpt-4o-mini"
+        case .claude: return "claude-haiku-5-5"
+        case .openai: return "gpt-6-luna"
+        case .hosted: return "quick"
+        case .onDevice: return "on-device"
         }
     }
 
     var suggestedModels: [String] {
         switch self {
-        case .gemini: return ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+        case .gemini: return ["gemini-4-carbon", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
         case .openrouter: return [
             // Free (rate-limited; :free ids change over time).
             "google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free",
@@ -69,9 +91,9 @@ enum LLMProviderKind: String, CaseIterable, Identifiable, Codable {
             "google/gemini-3.5-flash", "google/gemini-3.5-flash-lite",
             "anthropic/claude-haiku-4.5", "openai/gpt-4o-mini",
         ]
-        case .apple: return [AppleOnDevice.modelID]
-        case .claude: return ["claude-opus-4-8", "claude-sonnet-4-6", "claude-haiku-4-5-20251001"]
-        case .openai: return ["gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini"]
+        case .claude: return ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
+        case .openai: return ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"]
+        case .hosted, .onDevice: return []
         }
     }
 
@@ -79,9 +101,9 @@ enum LLMProviderKind: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .gemini: return "https://aistudio.google.com/app/apikey"
         case .openrouter: return "https://openrouter.ai/settings/keys"
-        case .apple: return ""
         case .claude: return "https://console.anthropic.com/settings/keys"
         case .openai: return "https://platform.openai.com/api-keys"
+        case .hosted, .onDevice: return ""
         }
     }
 }
@@ -90,22 +112,31 @@ enum LLMError: LocalizedError {
     case missingKey(LLMProviderKind)
     case badResponse(String)
     case http(Int, String)
-    /// An on-device (Apple Intelligence) failure, already phrased for the user.
-    case onDevice(String, retryable: Bool)
+    /// No connection and no on-device model to fall back to.
+    case offline
+    /// The on-device model can't be used (unsupported device, still downloading, …).
+    case onDeviceUnavailable(String)
+    /// A structured refusal from Lang Coach Cloud (budget reached, paused, bad token…).
+    case hosted(code: String, message: String, retryable: Bool)
 
     var errorDescription: String? {
         switch self {
         case .missingKey(let p):
-            if p == .apple {
-                return "Apple Intelligence isn't available on this Mac. \(AppleOnDevice.unavailableReason ?? "") Choose another option in Settings (⌘,)."
+            switch p {
+            case .hosted: return "Lang Coach Cloud isn't set up yet. Enter your invite code in Settings."
+            case .onDevice: return "The on-device model isn't available on this device."
+            default: return "No API key set for \(p.displayName). Add one in Settings."
             }
-            return "No API key set for \(p.displayName). Add one in Settings (⌘,)."
-        case .onDevice(let msg, _):
-            return msg
         case .badResponse(let msg):
             return "Unexpected response from the model: \(msg)"
         case .http(let code, let body):
             return "Request failed (HTTP \(code)): \(body)"
+        case .offline:
+            return "You're offline. AI coaching needs a connection — flashcards, drills, the number trainer and saved sentences all still work."
+        case .onDeviceUnavailable(let why):
+            return "On-device AI isn't available: \(why)"
+        case .hosted(_, let message, _):
+            return message
         }
     }
 
@@ -114,7 +145,7 @@ enum LLMError: LocalizedError {
     var isRetryable: Bool {
         switch self {
         case .http(let code, _): return code == 429 || (500...599).contains(code)
-        case .onDevice(_, let retryable): return retryable
+        case .hosted(_, _, let retryable): return retryable
         default: return false
         }
     }
@@ -132,4 +163,23 @@ extension LLMClient {
     func send(system: String, messages: [ChatMessage]) async throws -> String {
         try await send(system: system, messages: messages, temperature: nil)
     }
+}
+
+enum HTTPHelper {
+    static func validate(_ response: URLResponse, data: Data) throws {
+        guard let http = response as? HTTPURLResponse else { return }
+        guard (200...299).contains(http.statusCode) else {
+            let body = String(data: data, encoding: .utf8) ?? "—"
+            throw LLMError.http(http.statusCode, String(body.prefix(500)))
+        }
+    }
+
+    /// A session for model calls: fails fast when offline instead of hanging
+    /// for the default 60 seconds, and never caches request bodies to disk.
+    static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 60
+        config.waitsForConnectivity = false
+        return URLSession(configuration: config)
+    }()
 }
