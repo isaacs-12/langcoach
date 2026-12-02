@@ -41,6 +41,7 @@ struct ConversationView: View {
     @State private var draft: String = ""
     @State private var sending = false
     @State private var errorText: String?
+    @State private var showAllChats = false
     @FocusState private var composerFocused: Bool
 
     /// How many recent turns are sent to the model. Bounds the cost of a long
@@ -58,8 +59,24 @@ struct ConversationView: View {
             }
         }
         .background(PracticeBackground())
-        .navigationTitle(lesson == nil ? "Conversation" : "Review")
+        // Inside a chat the title names the thread, like Messages.
+        .navigationTitle(session?.title ?? (lesson == nil ? "Conversation" : "Review"))
+        .inlineNavigationTitle(session != nil)
         .toolbar {
+            // Free practice sits at the root of its tab, so a chat gets a
+            // Messages-style "Chats" back button. Lesson review is already a
+            // pushed screen with its own back button, so it keeps "New chat".
+            if lesson == nil, session != nil {
+                ToolbarItem(placement: .navigation) {
+                    Button {
+                        leaveChat()
+                    } label: {
+                        Label("Chats", systemImage: "chevron.backward")
+                            .labelStyle(.titleAndIcon)
+                    }
+                    .help("Back to your chats (this one is saved)")
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 Toggle(isOn: $showTranslations) {
                     Label("Translations", systemImage: "character.bubble")
@@ -67,14 +84,16 @@ struct ConversationView: View {
                 .toggleStyle(.button)
                 .help("Show English translations of the coach's replies")
             }
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    leaveChat()
-                } label: {
-                    Label("New chat", systemImage: "square.and.pencil")
+            if lesson != nil {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        leaveChat()
+                    } label: {
+                        Label("New chat", systemImage: "square.and.pencil")
+                    }
+                    .disabled(session == nil)
+                    .help("Finish this chat (it stays in Recent chats) and start another")
                 }
-                .disabled(session == nil)
-                .help("Finish this chat (it stays in Recent chats) and start another")
             }
         }
     }
@@ -82,12 +101,17 @@ struct ConversationView: View {
     // MARK: - Setup
 
     /// Saved chats relevant here: this lesson's reviews, or all free-form chats.
-    private var recentChats: [ChatSession] {
-        let relevant = savedChats.filter { chat in
+    private var relevantChats: [ChatSession] {
+        savedChats.filter { chat in
             if let lesson { return chat.isLessonReview && chat.document === lesson }
             return !chat.isLessonReview
         }
-        return Array(relevant.prefix(6))
+    }
+
+    private static let collapsedChatCount = 6
+
+    private var recentChats: [ChatSession] {
+        showAllChats ? relevantChats : Array(relevantChats.prefix(Self.collapsedChatCount))
     }
 
     private var setupCard: some View {
@@ -178,7 +202,7 @@ struct ConversationView: View {
 
     private var recentChatsList: some View {
         VStack(alignment: .leading, spacing: 8) {
-            FieldLabel(text: "Recent chats — pick up where you left off")
+            FieldLabel(text: "Your chats — pick up where you left off")
             ForEach(recentChats) { chat in
                 Button {
                     resume(chat)
@@ -206,6 +230,14 @@ struct ConversationView: View {
                         Label("Delete chat", systemImage: "trash")
                     }
                 }
+            }
+            if relevantChats.count > Self.collapsedChatCount {
+                Button(showAllChats ? "Show fewer" : "Show all \(relevantChats.count) chats") {
+                    withAnimation { showAllChats.toggle() }
+                }
+                .font(.caption.weight(.medium))
+                .buttonStyle(.borderless)
+                .padding(.top, 2)
             }
         }
         .frame(maxWidth: 440)
