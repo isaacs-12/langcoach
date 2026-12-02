@@ -373,3 +373,28 @@ final class RetiredModelsTests: XCTestCase {
         XCTAssertEqual(RetiredModels.current("", fallback: "d"), "d")
     }
 }
+
+final class CorrectionCheckTests: XCTestCase {
+    func testRealFixIsShown() {
+        XCTAssertTrue(CorrectionCheck.isRealFix(original: "그냥 일방 한국어를 예기하고 싶어",
+                                                corrected: "그냥 일반 한국어를 얘기하고 싶어"))
+        XCTAssertTrue(CorrectionCheck.isRealFix(original: "저는 커피을 좋아해요.", corrected: "저는 커피를 좋아해요."))
+    }
+
+    func testSpacingAndPunctuationAloneAreNotFixes() {
+        XCTAssertFalse(CorrectionCheck.isRealFix(original: "저는 커피를 좋아해요", corrected: "저는 커피를 좋아해요."))
+        XCTAssertFalse(CorrectionCheck.isRealFix(original: "저는커피를 좋아해요", corrected: "저는 커피를 좋아해요"))
+        XCTAssertFalse(CorrectionCheck.isRealFix(original: "미안해", corrected: ""))
+    }
+
+    func testAReplyInsteadOfAFixIsRejected() {
+        XCTAssertFalse(CorrectionCheck.isRealFix(
+            original: "미안해",
+            corrected: "괜찮아요! 오늘은 어떤 이야기를 하고 싶어요? 저는 주말에 친구를 만났어요."))
+    }
+
+    func testContainsHangul() {
+        XCTAssertTrue(CorrectionCheck.containsHangul("hi 안녕"))
+        XCTAssertFalse(CorrectionCheck.containsHangul("(Start the conversation in Korean.)"))
+    }
+}

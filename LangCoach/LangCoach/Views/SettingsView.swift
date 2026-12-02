@@ -155,7 +155,7 @@ private struct AISettingsSections: View {
         case .hosted:
             return "Lang Coach Cloud runs the AI for you with a daily allowance — no API key needed, just an invite code."
         case .onDevice:
-            return "Everything runs on this device using Apple Intelligence. Free and private, but simpler than a cloud model."
+            return "Everything runs on this device using Apple Intelligence: free, private and offline. It's a small model, fine for word lookups and simple chats; for real conversation practice use a cloud provider (a free Gemini key works well)."
         default:
             return "Bring your own API key. The chat model powers conversation practice; the quick-tasks model handles grading, sentence generation, vocab extraction and note distillation — pick a cheaper model there to save on cost. You pay your provider directly."
         }

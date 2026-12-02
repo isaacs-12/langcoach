@@ -373,11 +373,15 @@ struct AIStatusBanner: View {
         case .ready:
             EmptyView()
         case .onDevice:
-            row(icon: "iphone.gen3", tint: Theme.accent,
-                text: coach.providerKind == .onDevice
-                    ? "Using on-device AI."
-                    : "Offline — using on-device AI. Replies are simpler than usual.",
-                action: nil)
+            if coach.providerKind == .onDevice {
+                row(icon: "iphone.gen3", tint: Theme.accent,
+                    text: "Using basic on-device AI. A free Gemini key gives much better Korean.",
+                    action: ("Upgrade", { coach.isShowingSetup = true }))
+            } else {
+                row(icon: "iphone.gen3", tint: Theme.accent,
+                    text: "Offline — using on-device AI. Replies are simpler than usual.",
+                    action: nil)
+            }
         case .offline:
             row(icon: "wifi.slash", tint: Theme.warning,
                 text: "You're offline, so AI coaching is paused. Flashcards, drills and saved sentences still work.",

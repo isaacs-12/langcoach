@@ -320,6 +320,28 @@ struct ConversationView: View {
         """
     }
 
+    /// The brief for Apple's small on-device model (see `OnDeviceChat`): much
+    /// shorter than the cloud prompt, no JSON, no correction duty.
+    static func onDeviceBrief(level: ConversationLevel, topic: String, lessonContext: String?) -> String {
+        var p = """
+        You are 코치, a friendly Korean texting buddy for a language learner. \(level.guidance)
+        Text back like a friend: one or two short sentences of natural Korean, never romanization.
+        Reply to what the student just said, then ask one simple question about it. \
+        Don't repeat your earlier messages or fall back on stock phrases.
+        """
+        let topic = topic.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !topic.isEmpty { p += "\nTopic: \(topic)." }
+        if let lessonContext, !lessonContext.isEmpty {
+            p += "\nWhere it fits, use words from the student's lesson:\n\(lessonContext.prefix(600))"
+        }
+        return p
+    }
+
+    private func onDeviceBrief(for session: ChatSession) -> String {
+        Self.onDeviceBrief(level: ConversationLevel(rawValue: session.level) ?? .beginner,
+                           topic: session.topic, lessonContext: session.document?.practiceContext)
+    }
+
     private func systemPrompt(
         level: ConversationLevel, topic: String, lessonContext: String?, isLessonReview: Bool
     ) -> String {
@@ -408,12 +430,14 @@ struct ConversationView: View {
         let isReview = lesson != nil
         let prompt = systemPrompt(level: chosenLevel, topic: trimmedTopic,
                                   lessonContext: document?.practiceContext, isLessonReview: isReview)
+        let brief = Self.onDeviceBrief(level: chosenLevel, topic: trimmedTopic,
+                                       lessonContext: document?.practiceContext)
         // The opener is an instruction, not part of the visible transcript.
         let opener = ChatMessage(role: .user, content: "(Start the conversation in Korean. Greet me and ask an opening question.)")
         Task {
             do {
-                let raw = try await coach.reply(system: prompt, messages: [opener])
-                let parsed = ConversationReply.parse(raw)
+                let parsed = try await coach.conversationTurn(cloudSystem: prompt, onDeviceBrief: brief,
+                                                              messages: [opener])
                 // Saved only once the coach has actually replied, so a failed
                 // start doesn't leave an empty chat behind.
                 let newSession = ChatSession(title: title, level: chosenLevel.rawValue, topic: trimmedTopic,
@@ -461,10 +485,11 @@ struct ConversationView: View {
             ChatMessage(role: $0.role == .coach ? .assistant : .user, content: $0.text)
         }
         let prompt = systemPrompt(for: session)
+        let brief = onDeviceBrief(for: session)
         Task {
             do {
-                let raw = try await coach.reply(system: prompt, messages: Array(history))
-                let parsed = ConversationReply.parse(raw)
+                let parsed = try await coach.conversationTurn(cloudSystem: prompt, onDeviceBrief: brief,
+                                                              messages: Array(history))
                 // Attach the correction to the user's message it refers to.
                 if parsed.hasErrors, let idx = messages.lastIndex(where: { $0.role == .me }) {
                     messages[idx].correction = CorrectionInfo(corrected: parsed.correction, note: parsed.note)
