@@ -240,17 +240,56 @@ final class Coach {
             lastAnswerWasOnDevice = true
             return try await OnDeviceClient().send(system: system, messages: messages, temperature: temperature)
         case .ready:
-            let client = try makeClient(tier: tier)
             do {
-                let text = try await withRetry {
-                    try await client.send(system: system, messages: messages, temperature: temperature)
-                }
-                lastAnswerWasOnDevice = false
-                return text
-            } catch where Self.isOffline(error) {
+                return try await runCloud(tier, system: system, messages: messages, temperature: temperature)
+            } catch LLMError.offline {
                 guard canFallBackOnDevice else { throw LLMError.offline }
                 lastAnswerWasOnDevice = true
                 return try await OnDeviceClient().send(system: system, messages: messages, temperature: temperature)
+            }
+        }
+    }
+
+    /// The cloud half of `run`: retries transient failures and reports a lost
+    /// connection as `LLMError.offline`, leaving any fallback to the caller.
+    private func runCloud(
+        _ tier: ModelTier, system: String, messages: [ChatMessage], temperature: Double?
+    ) async throws -> String {
+        let client = try makeClient(tier: tier)
+        do {
+            let text = try await withRetry {
+                try await client.send(system: system, messages: messages, temperature: temperature)
+            }
+            lastAnswerWasOnDevice = false
+            return text
+        } catch where Self.isOffline(error) {
+            throw LLMError.offline
+        }
+    }
+
+    /// One texting turn. Cloud models get the full prompt and answer in JSON;
+    /// the small on-device model gets a short brief, guided output and a
+    /// separate correction check (`OnDeviceChat`) — including when a cloud
+    /// request falls back to it offline.
+    func conversationTurn(
+        cloudSystem: String, onDeviceBrief: String, messages: [ChatMessage]
+    ) async throws -> ConversationReply {
+        switch readiness {
+        case .notConfigured:
+            throw LLMError.missingKey(providerKind)
+        case .offline:
+            throw LLMError.offline
+        case .onDevice:
+            lastAnswerWasOnDevice = true
+            return try await OnDeviceChat.turn(brief: onDeviceBrief, messages: messages)
+        case .ready:
+            do {
+                let raw = try await runCloud(.chat, system: cloudSystem, messages: messages, temperature: nil)
+                return ConversationReply.parse(raw)
+            } catch LLMError.offline {
+                guard canFallBackOnDevice else { throw LLMError.offline }
+                lastAnswerWasOnDevice = true
+                return try await OnDeviceChat.turn(brief: onDeviceBrief, messages: messages)
             }
         }
     }

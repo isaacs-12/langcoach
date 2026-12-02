@@ -141,6 +141,16 @@ extension View {
         #endif
     }
 
+    /// Inline title only while `inline` is true (e.g. inside a chat thread).
+    @ViewBuilder
+    func inlineNavigationTitle(_ inline: Bool) -> some View {
+        #if os(iOS)
+        navigationBarTitleDisplayMode(inline ? .inline : .automatic)
+        #else
+        self
+        #endif
+    }
+
     /// For fields where the learner types Korean or a precise answer: no
     /// auto-capitalization and no autocorrect "fixing" what they wrote.
     @ViewBuilder

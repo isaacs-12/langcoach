@@ -107,10 +107,10 @@ struct AISetupView: View {
         return OptionCard(
             icon: Self.deviceIcon,
             title: "On this \(AppInfo.deviceKind)",
-            badge: "Free · private · no setup",
-            highlighted: reason == nil
+            badge: "Free · offline · basic",
+            highlighted: false
         ) {
-            Text("Uses Apple Intelligence. Nothing leaves your \(AppInfo.deviceKind). Its Korean is simpler than the cloud options.")
+            Text("Uses Apple Intelligence, so nothing leaves your \(AppInfo.deviceKind). It's a small model: fine for word lookups and simple chats, but its Korean is much weaker than the cloud options.")
             if let reason {
                 Label(reason, systemImage: "info.circle")
                     .font(.caption)
@@ -188,8 +188,8 @@ struct AISetupView: View {
         OptionCard(
             icon: "key",
             title: "Free Google Gemini key",
-            badge: "Strong Korean · about 1 minute",
-            highlighted: false
+            badge: "Recommended · about 1 minute",
+            highlighted: true
         ) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("1. Open Google AI Studio and sign in with Google.")

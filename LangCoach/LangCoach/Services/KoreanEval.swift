@@ -240,10 +240,12 @@ enum KoreanEval {
         ("제 동료는 나이가 많이 사람이에요.", true),
     ].map { message, hasMistake in
         Case(category: .texting, label: "“\(message)” (\(hasMistake ? "has a mistake" : "correct"))") { coach in
-            let raw = try await coach.reply(
-                system: ConversationView.basePrompt(level: .beginner),
+            // The same path the Conversation screen uses, so on-device runs
+            // test the on-device chat (`OnDeviceChat`), not the cloud prompt.
+            let parsed = try await coach.conversationTurn(
+                cloudSystem: ConversationView.basePrompt(level: .beginner),
+                onDeviceBrief: ConversationView.onDeviceBrief(level: .beginner, topic: "", lessonContext: nil),
                 messages: [ChatMessage(role: .user, content: message)])
-            let parsed = ConversationReply.parse(raw)
             var problems: [String] = []
             if parsed.translation.isEmpty { problems.append("didn't return the expected JSON") }
             if hangulRatio(parsed.reply) < 0.85 { problems.append("reply isn't pure Korean") }

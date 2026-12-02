@@ -97,7 +97,7 @@ struct OnDeviceClient: LLMClient {
 
     /// Turns FoundationModels errors into messages that say what to do instead.
     @available(iOS 26.0, macOS 26.0, *)
-    private static func map(_ error: Error) -> Error {
+    static func map(_ error: Error) -> Error {
         if error is LLMError { return error }
         guard let generation = error as? LanguageModelSession.GenerationError else {
             return LLMError.onDeviceUnavailable(error.localizedDescription)
