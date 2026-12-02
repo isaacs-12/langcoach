@@ -32,21 +32,32 @@ Lang Coach checks GitHub for new versions about once a day and offers a one-clic
 
 ## Enable the AI features
 
-Lang Coach brings its own brain — you plug in an API key from the AI provider you prefer.
-The default (and cheapest to get started with) is **Google Gemini**:
+On first launch Lang Coach asks how it should think. Pick whichever suits you — you can
+change it any time in **Settings (⌘,) → AI Provider**:
 
-1. **[Create a free Gemini API key →](https://aistudio.google.com/apikey)**
-   (sign in with any Google account and click *Create API key*).
-2. In Lang Coach, open **Settings (⌘,) → AI Provider**.
-3. Paste the key and click **Save key**. It's stored in your macOS Keychain — never in a
-   file, never synced anywhere.
+- **On this Mac (Apple Intelligence)** — free, private, no setup. Needs macOS 26 or later on
+  an Apple silicon Mac with Apple Intelligence turned on. It's a small on-device model, so
+  its Korean is simpler than the cloud options and long notes are trimmed to fit.
+- **Sign in with OpenRouter** — one click: sign in with Google or email in your browser and
+  Lang Coach gets its own key automatically. Free models allow about 50 requests a day
+  (1,000 a day once you've added $10 of credit).
+- **Free Google Gemini key** — about a minute:
+  1. **[Create a free Gemini API key →](https://aistudio.google.com/apikey)**
+     (sign in with any Google account and click *Create API key*).
+  2. Back in Lang Coach, click **Paste**. The key is checked, then stored in your macOS
+     Keychain — never in a file, never synced anywhere. Google's free tier may use your
+     requests to improve its models.
 
 Prefer another provider? Anthropic Claude ([get a key](https://console.anthropic.com/settings/keys))
 and OpenAI ([get a key](https://platform.openai.com/api-keys)) work the same way — pick the
 provider in Settings and paste the matching key.
 
-> Without a key the app still opens and stores notes; the AI features (conversation,
-> grading, flashcard generation, note distillation) just stay dormant until you add one.
+Not sure which model to trust with your Korean? **Settings → Tools → Run Korean check…** runs
+48 study tasks (dictionary forms, grading, vocab extraction, translation, texting) against
+the current provider and compares runs side by side.
+
+> Until AI is set up the app still opens and stores notes; the AI features (conversation,
+> grading, flashcard generation, note distillation) just stay dormant.
 
 ## What does it cost?
 

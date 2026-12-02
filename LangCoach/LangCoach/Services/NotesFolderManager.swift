@@ -230,7 +230,7 @@ final class NotesFolderManager {
     /// Distill newly imported / changed notes into study memory, mirroring the
     /// behavior of a manual import.
     private func distill(_ docs: [StudyDocument]) {
-        guard coach.hasKey else { return }
+        guard coach.isReady else { return }
         for doc in docs {
             // Prefer bold-annotated text so emphasized items are prioritized.
             let text = doc.formattedData.flatMap { DocumentImporter.boldAnnotatedText(fromRTF: $0) } ?? doc.text

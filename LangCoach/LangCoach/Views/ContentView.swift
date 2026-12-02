@@ -42,16 +42,25 @@ struct ContentView: View {
     @Environment(UpdateChecker.self) private var updater
     @State private var selection: AppSection? = .library
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         @Bindable var updater = updater
+        @Bindable var coach = coach
         NavigationSplitView {
             sidebar
         } detail: {
             detail
         }
         .frame(minWidth: 900, minHeight: 600)
+        .sheet(isPresented: $coach.isShowingSetup) { AISetupView() }
         .sheet(isPresented: $updater.showSheet) { UpdateSheetView() }
+        .onAppear {
+            if coach.shouldAutoShowSetup { coach.isShowingSetup = true }
+            #if DEBUG
+            DevLaunchHooks.run(coach: coach, openWindow: openWindow)
+            #endif
+        }
         .task { await updater.checkAtLaunch() }
     }
 
@@ -107,17 +116,19 @@ struct ContentView: View {
 
     private var providerFooter: some View {
         Button {
-            openSettings()
+            if coach.isReady { openSettings() } else { coach.isShowingSetup = true }
         } label: {
             HStack(spacing: 8) {
                 Circle()
-                    .fill(coach.hasKey ? Theme.success : Theme.warning)
+                    .fill(coach.isReady ? Theme.success : Theme.warning)
                     .frame(width: 8, height: 8)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(coach.providerKind.displayName)
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.primary)
-                    Text(coach.hasKey ? coach.model : "No API key — click to set up")
+                    Text(coach.isReady
+                         ? (coach.providerKind == .apple ? "Free · runs on this Mac" : coach.model)
+                         : "Not set up — click to choose AI")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
