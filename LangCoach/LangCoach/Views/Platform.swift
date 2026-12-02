@@ -277,3 +277,33 @@ struct ColumnSplit<Sidebar: View, Detail: View>: View {
         #endif
     }
 }
+
+// MARK: - Word lookup presentation
+
+extension View {
+    /// How a word's definition is presented. A popover anchored to the word where
+    /// there's room (Mac, iPad); on iPhone a short bottom sheet, because an arrow
+    /// popover there gets squeezed between the word and the keyboard and clips
+    /// its top off.
+    func wordLookupPresentation() -> some View {
+        #if os(iOS)
+        self.frame(maxHeight: .infinity, alignment: .top)
+            .padding(.top, 8)
+            .presentationCompactAdaptation(.sheet)
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        #else
+        self
+        #endif
+    }
+
+    /// A fixed width for popover cards, which size to their content; on iOS the
+    /// same card fills a sheet's width when presented as one.
+    func popoverCardWidth(_ width: CGFloat) -> some View {
+        #if os(macOS)
+        self.frame(width: width, alignment: .leading)
+        #else
+        self.frame(idealWidth: width, maxWidth: .infinity, alignment: .leading)
+        #endif
+    }
+}

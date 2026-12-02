@@ -12,6 +12,7 @@ struct TodayView: View {
     @Environment(NoteProcessor.self) private var processor
     @Environment(SyncMonitor.self) private var syncMonitor
     @Environment(DriveSync.self) private var driveSync
+    @Environment(\.openWindow) private var openWindow
 
     @Query private var cards: [Flashcard]
     @Query private var decks: [Deck]
@@ -26,6 +27,13 @@ struct TodayView: View {
     @State private var drilling: DrillRequest?
     @State private var numbers: NumbersRoute?
     @State private var showingOfflineInfo = false
+    /// iOS: the lesson whose targeted review is pushed (macOS opens a window).
+    @State private var reviewingLesson: StudyDocument?
+
+    /// The most recent lesson by when it was written (Drive creation date).
+    private var latestLesson: StudyDocument? {
+        documents.max { $0.lessonDate < $1.lessonDate }
+    }
 
     private var dueCards: [Flashcard] {
         cards.filter(\.isDue).sorted { $0.dueDate < $1.dueDate }
@@ -43,6 +51,7 @@ struct TodayView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 header
+                if let lesson = latestLesson { latestLessonCard(lesson) }
                 LazyVGrid(columns: columns, spacing: 12) {
                     actionTile("Review", detail: dueCards.isEmpty ? "Nothing due" : "\(dueCards.count) due",
                                icon: "rectangle.on.rectangle.angled.fill", highlighted: !dueCards.isEmpty) {
@@ -91,6 +100,68 @@ struct TodayView: View {
         .sessionCover(item: $numbers) { _ in
             NumberTrainerView()
         }
+        .navigationDestination(for: StudyDocument.self) { doc in
+            NoteDetailView(doc: doc)
+        }
+        .navigationDestination(item: $reviewingLesson) { doc in
+            TargetedReviewView(doc: doc)
+        }
+    }
+
+    // MARK: - Latest lesson
+
+    /// The newest class note, front and centre: a one-tap way to practise what
+    /// was just covered, without digging through years of notes.
+    private func latestLessonCard(_ lesson: StudyDocument) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Label("Latest lesson", systemImage: "sparkles")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.accent)
+                Spacer(minLength: 8)
+                Text(lesson.lessonDate.formatted(date: .abbreviated, time: .omitted))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Text(lesson.title)
+                .font(.system(.title3, design: .rounded).weight(.bold))
+                .lineLimit(2)
+            if !lesson.themes.isEmpty {
+                Text(lesson.themes.prefix(3).joined(separator: " · "))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            HStack(spacing: 10) {
+                Button {
+                    review(lesson)
+                } label: {
+                    Label("Review lesson", systemImage: "graduationcap")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Theme.accent)
+                NavigationLink(value: lesson) {
+                    Label("Read", systemImage: "doc.text")
+                }
+                .buttonStyle(.bordered)
+            }
+            .padding(.top, 2)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.background.secondary, in: RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.corner, style: .continuous)
+                .strokeBorder(Theme.accent.opacity(0.35), lineWidth: 1)
+        )
+    }
+
+    private func review(_ lesson: StudyDocument) {
+        #if os(macOS)
+        openWindow(id: "lesson-review", value: lesson.persistentModelID)
+        #else
+        reviewingLesson = lesson
+        #endif
     }
 
     // MARK: - Header

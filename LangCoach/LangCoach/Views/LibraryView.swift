@@ -19,6 +19,8 @@ struct LibraryView: View {
     @State private var selection: Set<StudyDocument> = []
     /// How notes are ordered in every list (top level and inside folders).
     @AppStorage("libraryNoteSort") private var noteSort: NoteSortOrder = .dateDesc
+    /// Every note on one dated timeline (default), or the folder tree.
+    @AppStorage("libraryLayout") private var layout: LibraryLayout = .timeline
     @State private var importing = false
     @State private var pasting = false
     @State private var importError: String?
@@ -71,7 +73,7 @@ struct LibraryView: View {
                 }
                 .help("See where your notes come from and when they last synced")
             }
-            ToolbarItem(placement: .secondaryAction) { sortMenu }
+            ToolbarItem(placement: .primaryAction) { viewMenu }
         }
         .fileImporter(
             isPresented: $importing,
@@ -174,7 +176,7 @@ struct LibraryView: View {
                 ColumnSplit {
                     VStack(spacing: 0) {
                         SyncStatusStrip()
-                        refreshableList
+                        refreshableList(wide: true)
                     }
                 } detail: {
                     docDetail
@@ -182,7 +184,7 @@ struct LibraryView: View {
             } else {
                 VStack(spacing: 0) {
                     SyncStatusStrip()
-                    refreshableList
+                    refreshableList(wide: false)
                 }
             }
         }
@@ -197,18 +199,31 @@ struct LibraryView: View {
         #endif
     }
 
-    private var refreshableList: some View {
-        docList.refreshable { await driveSync.sync() }
+    private func refreshableList(wide: Bool) -> some View {
+        docList(wide: wide).refreshable { await driveSync.sync() }
     }
 
-    private var docList: some View {
-        List(selection: $selection) {
+    /// - Parameter wide: whether the list sits beside a detail pane. Only then
+    ///   does it track a selection; in a narrow (iPhone) list, a selection
+    ///   binding makes rows select instead of opening the note.
+    private func docList(wide: Bool) -> some View {
+        List(selection: wide ? $selection : nil) {
             if !search.trimmingCharacters(in: .whitespaces).isEmpty {
                 if searchResults.isEmpty {
                     Text("No notes match “\(search)”.").foregroundStyle(.secondary)
                 }
                 ForEach(searchResults) { doc in
-                    documentRow(doc)
+                    documentRow(doc, showsFolder: true)
+                }
+            } else if layout == .timeline {
+                ForEach(noteSort.sections(documents)) { section in
+                    if let title = section.title {
+                        Section(title) {
+                            ForEach(section.docs) { documentRow($0, showsFolder: true) }
+                        }
+                    } else {
+                        ForEach(section.docs) { documentRow($0, showsFolder: true) }
+                    }
                 }
             } else {
                 #if os(macOS)
@@ -232,8 +247,8 @@ struct LibraryView: View {
         .searchable(text: $search, prompt: "Search notes")
     }
 
-    private func documentRow(_ doc: StudyDocument) -> some View {
-        DocumentRow(doc: doc, roots: rootFolders, selection: $selection,
+    private func documentRow(_ doc: StudyDocument, showsFolder: Bool = false) -> some View {
+        DocumentRow(doc: doc, roots: rootFolders, showsFolder: showsFolder, selection: $selection,
                     drag: drag, onNewFolder: { createFolder(withSelection: $0) },
                     onOpen: openNote)
     }
@@ -264,10 +279,10 @@ struct LibraryView: View {
     #endif
 
     /// The note shown in the detail pane: the single selected note, or the
-    /// newest note when nothing is selected. Nil while several notes are selected.
+    /// most recent lesson when nothing is selected. Nil while several are selected.
     private var detailDoc: StudyDocument? {
         if selection.count == 1 { return selection.first }
-        if selection.isEmpty { return documents.first }
+        if selection.isEmpty { return documents.max { $0.lessonDate < $1.lessonDate } }
         return nil
     }
 
@@ -314,18 +329,24 @@ struct LibraryView: View {
         .help("Add notes or folders")
     }
 
-    private var sortMenu: some View {
+    private var viewMenu: some View {
         Menu {
-            Picker("Sort notes by", selection: $noteSort) {
+            Picker("Show", selection: $layout) {
+                ForEach(LibraryLayout.allCases) { option in
+                    Label(option.label, systemImage: option.systemImage).tag(option)
+                }
+            }
+            .pickerStyle(.inline)
+            Picker("Sort by", selection: $noteSort) {
                 ForEach(NoteSortOrder.allCases) { order in
                     Text(order.label).tag(order)
                 }
             }
             .pickerStyle(.inline)
         } label: {
-            Label("Sort notes", systemImage: "arrow.up.arrow.down")
+            Label("View options", systemImage: "line.3.horizontal.decrease.circle")
         }
-        .help("Change how notes are ordered")
+        .help("Show notes by date or by folder, and change their order")
     }
 
     // MARK: - Actions

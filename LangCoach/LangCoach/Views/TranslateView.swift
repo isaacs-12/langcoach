@@ -10,6 +10,8 @@ struct TranslateView: View {
     @Environment(\.modelContext) private var context
     @Environment(Coach.self) private var coach
     @Query(sort: \StudyDocument.importedAt, order: .reverse) private var documents: [StudyDocument]
+    /// Notes for the pickers and the default context: most recent lesson first.
+    private var lessons: [StudyDocument] { StudyDocument.newestFirst(documents) }
     @Query private var allSentences: [PracticeSentence]
 
     @AppStorage("translate.direction") private var direction: TranslationDirection = .enToKo
@@ -150,7 +152,7 @@ struct TranslateView: View {
                             if useNotes {
                                 Picker("Note", selection: $sourceDoc) {
                                     Text("Any note").tag(Optional<StudyDocument>.none)
-                                    ForEach(documents) { Text($0.title).tag(Optional($0)) }
+                                    ForEach(lessons) { Text($0.title).tag(Optional($0)) }
                                 }
                                 .labelsHidden()
                             }
@@ -415,7 +417,7 @@ struct TranslateView: View {
         bankSentence = nil
         phase = .loadingPrompt
         // Prefer the compact distilled memory; fall back to raw text if not yet generated.
-        let noteContext: String? = useNotes ? (sourceDoc ?? documents.first)?.practiceContext : nil
+        let noteContext: String? = useNotes ? (sourceDoc ?? lessons.first)?.practiceContext : nil
         // Draining the vocab queue mutates state, so do it here (before the
         // request) rather than inside the task.
         let targetVocab = lesson != nil ? nextTargetVocab() : []

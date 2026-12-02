@@ -26,6 +26,10 @@ final class StudyDocument {
     /// File content-modification date at the last import, used to detect when a
     /// mounted file has changed and needs re-importing.
     var sourceModified: Date? = nil
+    /// When the source document was created (Google Drive's `createdTime`, or the
+    /// file's creation date) — i.e. roughly when the lesson happened. Nil for
+    /// pasted notes and notes imported before this was recorded.
+    var sourceCreated: Date? = nil
     /// The folder this note is filed under, or nil for top-level notes. Assigned
     /// once (mirrored from disk on folder sync, or chosen by the user); manual
     /// moves are preserved across re-syncs. Inverse of `NoteFolder.documents`.
@@ -41,7 +45,7 @@ final class StudyDocument {
     @Relationship(deleteRule: .nullify, inverse: \ChatSession.document)
     var chats: [ChatSession]? = []
 
-    init(title: String, sourceFilename: String, text: String, importedAt: Date = .now, studyMemory: String = "", formattedData: Data? = nil, sourcePath: String = "", sourceModified: Date? = nil, folder: NoteFolder? = nil) {
+    init(title: String, sourceFilename: String, text: String, importedAt: Date = .now, studyMemory: String = "", formattedData: Data? = nil, sourcePath: String = "", sourceModified: Date? = nil, sourceCreated: Date? = nil, folder: NoteFolder? = nil) {
         self.title = title
         self.sourceFilename = sourceFilename
         self.text = text
@@ -50,7 +54,17 @@ final class StudyDocument {
         self.formattedData = formattedData
         self.sourcePath = sourcePath
         self.sourceModified = sourceModified
+        self.sourceCreated = sourceCreated
         self.folder = folder
+    }
+
+    /// The date the lesson was written: the source document's creation date when
+    /// known, otherwise when it was added here. Lists sort and group by this.
+    var lessonDate: Date { sourceCreated ?? importedAt }
+
+    /// Notes ordered most recent lesson first — the order every note picker uses.
+    static func newestFirst(_ docs: [StudyDocument]) -> [StudyDocument] {
+        docs.sorted { $0.lessonDate > $1.lessonDate }
     }
 
     /// Whether a distilled study memory is available for practice context.

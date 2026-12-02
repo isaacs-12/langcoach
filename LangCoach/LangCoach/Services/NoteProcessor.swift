@@ -62,8 +62,10 @@ final class NoteProcessor {
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             do {
                 let (title, text, formatted) = try await DocumentImporter.load(from: url, googleToken: googleToken)
+                let created = (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate
                 let doc = StudyDocument(title: title, sourceFilename: url.lastPathComponent,
-                                        text: text, formattedData: formatted, folder: folder)
+                                        text: text, formattedData: formatted, sourceCreated: created,
+                                        folder: folder)
                 context.insert(doc)
                 imported.append(doc)
             } catch {

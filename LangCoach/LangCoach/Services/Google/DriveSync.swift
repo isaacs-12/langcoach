@@ -150,6 +150,11 @@ final class DriveSync {
                     guard item.isImportable else { continue }
                     let path = DriveSource.path(for: item.id)
                     let existing = docsByPath[path]
+                    // Record the Drive creation date even on notes whose content is
+                    // unchanged (they were imported before it was tracked).
+                    if let existing, let created = item.createdTime, existing.sourceCreated != created {
+                        existing.sourceCreated = created
+                    }
                     if let existing, let modified = item.modifiedTime, let stored = existing.sourceModified,
                        modified <= stored { continue }
                     status = .syncing("Importing “\(item.name)”…")
@@ -166,7 +171,8 @@ final class DriveSync {
                             let doc = StudyDocument(
                                 title: content.title, sourceFilename: item.name, text: content.text,
                                 formattedData: content.formatted, sourcePath: path,
-                                sourceModified: item.modifiedTime ?? .now, folder: current.parent)
+                                sourceModified: item.modifiedTime ?? .now, sourceCreated: item.createdTime,
+                                folder: current.parent)
                             context.insert(doc)
                             docsByPath[path] = doc
                             touched.append(doc)

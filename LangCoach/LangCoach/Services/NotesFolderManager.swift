@@ -153,13 +153,14 @@ final class NotesFolderManager {
         var touched: [StudyDocument] = []
         var added = 0, updated = 0
         var failures: [String] = []
-        for (url, modified) in files {
+        for (url, modified, created) in files {
             let path = url.path
             // A `.gdoc` shortcut whose document Drive sync already imported
             // would otherwise show up twice.
             if byPath[path] == nil, let docID = DocumentImporter.googleDocId(at: url),
                driveDocIDs.contains(docID) { continue }
             if let doc = byPath[path] {
+                if let created, doc.sourceCreated != created { doc.sourceCreated = created }
                 // Re-import only if the file changed since we last read it.
                 guard let modified, let stored = doc.sourceModified, modified > stored else { continue }
                 do {
@@ -183,6 +184,7 @@ final class NotesFolderManager {
                         formattedData: extracted.formatted,
                         sourcePath: path,
                         sourceModified: modified,
+                        sourceCreated: created,
                         // Mirror the on-disk subdirectory structure into NoteFolders.
                         folder: folder(for: url, root: folderURL, cache: &folderByPath)
                     )
@@ -230,20 +232,20 @@ final class NotesFolderManager {
     }
 
     /// Enumerate supported files in the folder tree with their modification dates.
-    private func scanFiles(in folderURL: URL) -> [(URL, Date?)] {
-        let keys: [URLResourceKey] = [.contentModificationDateKey, .isRegularFileKey]
+    private func scanFiles(in folderURL: URL) -> [(URL, Date?, Date?)] {
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .creationDateKey, .isRegularFileKey]
         guard let enumerator = FileManager.default.enumerator(
             at: folderURL,
             includingPropertiesForKeys: keys,
             options: [.skipsHiddenFiles, .skipsPackageDescendants]
         ) else { return [] }
 
-        var result: [(URL, Date?)] = []
+        var result: [(URL, Date?, Date?)] = []
         for case let url as URL in enumerator {
             guard DocumentImporter.allowedExtensions.contains(url.pathExtension.lowercased()) else { continue }
             let values = try? url.resourceValues(forKeys: Set(keys))
             if values?.isRegularFile == false { continue }
-            result.append((url, values?.contentModificationDate))
+            result.append((url, values?.contentModificationDate, values?.creationDate))
         }
         return result
     }

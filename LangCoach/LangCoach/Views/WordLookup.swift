@@ -120,7 +120,7 @@ struct TappableKoreanText: View {
                         savedIndices.insert(index)
                     }
                 )
-                .presentationCompactAdaptation(.popover)
+                .wordLookupPresentation()
             }
             .contextMenu {
                 Button("Copy") { Clipboard.copy(token) }
@@ -237,7 +237,7 @@ struct WordDefinitionPopover: View {
             }
         }
         .padding(16)
-        .frame(width: 270, alignment: .leading)
+        .popoverCardWidth(270)
     }
 
     private var loadingView: some View {

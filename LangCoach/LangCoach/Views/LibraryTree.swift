@@ -46,31 +46,95 @@ func moveItems(_ items: [DragItem], to target: NoteFolder?, context: ModelContex
 
 // MARK: - Sorting helpers
 
-/// How the note lists are ordered. Applies uniformly to the top-level notes and
-/// the notes inside every folder. Persisted via `@AppStorage`, so it's stored by
-/// raw value.
+/// How the note lists are ordered. Applies uniformly to the timeline, the
+/// top-level notes and the notes inside every folder. Persisted via
+/// `@AppStorage`, so it's stored by raw value (keep existing raw values stable).
 enum NoteSortOrder: String, CaseIterable, Identifiable {
-    case dateDesc, dateAsc, titleAsc, titleDesc
+    case dateDesc, dateAsc, editedDesc, titleAsc, titleDesc
 
     var id: String { rawValue }
 
     var label: String {
         switch self {
-        case .dateDesc: return "Newest first"
-        case .dateAsc:  return "Oldest first"
+        case .dateDesc: return "Newest lesson first"
+        case .dateAsc: return "Oldest lesson first"
+        case .editedDesc: return "Recently edited"
         case .titleAsc: return "Title (A–Z)"
         case .titleDesc: return "Title (Z–A)"
         }
     }
 
+    var isDateBased: Bool { self != .titleAsc && self != .titleDesc }
+
+    /// The date this order sorts and groups by, or nil for title orders.
+    func date(of doc: StudyDocument) -> Date? {
+        switch self {
+        case .dateDesc, .dateAsc: return doc.lessonDate
+        case .editedDesc: return doc.sourceModified ?? doc.lessonDate
+        case .titleAsc, .titleDesc: return nil
+        }
+    }
+
     func sorted(_ docs: [StudyDocument]) -> [StudyDocument] {
         switch self {
-        case .dateDesc: return docs.sorted { $0.importedAt > $1.importedAt }
-        case .dateAsc:  return docs.sorted { $0.importedAt < $1.importedAt }
+        case .dateDesc: return docs.sorted { $0.lessonDate > $1.lessonDate }
+        case .dateAsc: return docs.sorted { $0.lessonDate < $1.lessonDate }
+        case .editedDesc:
+            return docs.sorted { ($0.sourceModified ?? $0.lessonDate) > ($1.sourceModified ?? $1.lessonDate) }
         case .titleAsc:
             return docs.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         case .titleDesc:
             return docs.sorted { $0.title.localizedStandardCompare($1.title) == .orderedDescending }
+        }
+    }
+
+    /// `docs` in this order, split into one section per month for date orders
+    /// (a single untitled section for title orders).
+    func sections(_ docs: [StudyDocument]) -> [NoteSection] {
+        let ordered = sorted(docs)
+        guard isDateBased else {
+            return [NoteSection(id: "all", title: nil, docs: ordered)]
+        }
+        let calendar = Calendar.current
+        var result: [NoteSection] = []
+        for doc in ordered {
+            guard let day = date(of: doc) else { continue }
+            let parts = calendar.dateComponents([.year, .month], from: day)
+            let key = "\(parts.year ?? 0)-\(parts.month ?? 0)"
+            if result.last?.id == key {
+                result[result.count - 1].docs.append(doc)
+            } else {
+                result.append(NoteSection(id: key, title: day.formatted(.dateTime.month(.wide).year()), docs: [doc]))
+            }
+        }
+        return result
+    }
+}
+
+/// A run of notes shown under one heading in the timeline.
+struct NoteSection: Identifiable {
+    let id: String
+    let title: String?
+    var docs: [StudyDocument]
+}
+
+/// How the Library lists notes: every note on one timeline, or the folder tree.
+enum LibraryLayout: String, CaseIterable, Identifiable {
+    case timeline, folders
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .timeline: return "All notes by date"
+        case .folders: return "Folders"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .timeline: return "calendar"
+        case .folders: return "folder"
         }
     }
 }
@@ -146,6 +210,8 @@ struct MoveToMenu: View {
 struct DocumentRow: View {
     let doc: StudyDocument
     let roots: [NoteFolder]
+    /// Show which folder the note is in (the timeline mixes every folder).
+    var showsFolder = false
     @Binding var selection: Set<StudyDocument>
     @Bindable var drag: DragContext
     /// Create a new folder containing the given notes (and rename it inline).
@@ -225,7 +291,11 @@ struct DocumentRow: View {
                             .foregroundStyle(Theme.warning)
                             .help("No study memory yet")
                     }
-                    Text("\(doc.wordCount) words · \(doc.importedAt.formatted(date: .abbreviated, time: .omitted))")
+                    Text(doc.lessonDate.formatted(date: .abbreviated, time: .omitted))
+                    if showsFolder, let folder = doc.folder {
+                        Label(folder.name, systemImage: "folder").labelStyle(.titleAndIcon).lineLimit(1)
+                    }
+                    Text("\(doc.wordCount) words")
                 }
             }
             .font(.caption2)

@@ -25,6 +25,8 @@ struct ConversationView: View {
     @Environment(\.modelContext) private var context
     @Environment(Coach.self) private var coach
     @Query(sort: \StudyDocument.importedAt, order: .reverse) private var documents: [StudyDocument]
+    /// Notes for the pickers and the default context: most recent lesson first.
+    private var lessons: [StudyDocument] { StudyDocument.newestFirst(documents) }
     @Query(sort: \ChatSession.updatedAt, order: .reverse) private var savedChats: [ChatSession]
 
     @AppStorage("conversation.level") private var level: ConversationLevel = .beginner
@@ -132,7 +134,7 @@ struct ConversationView: View {
                             if useNotes {
                                 Picker("Note", selection: $sourceDoc) {
                                     Text("Most recent note").tag(Optional<StudyDocument>.none)
-                                    ForEach(documents) { Text($0.title).tag(Optional($0)) }
+                                    ForEach(lessons) { Text($0.title).tag(Optional($0)) }
                                 }
                                 .labelsHidden()
                                 if !activeThemes.isEmpty {
@@ -357,7 +359,7 @@ struct ConversationView: View {
     /// otherwise whichever note the user opted into (if any).
     private var contextDocument: StudyDocument? {
         if let lesson { return lesson }
-        return useNotes ? (sourceDoc ?? documents.first) : nil
+        return useNotes ? (sourceDoc ?? lessons.first) : nil
     }
 
     /// Themes of the note currently feeding the chat — the tappable topic

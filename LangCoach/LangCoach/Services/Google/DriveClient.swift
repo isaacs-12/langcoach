@@ -14,6 +14,7 @@ struct DriveItem: Identifiable, Hashable, Decodable {
     var name: String
     var mimeType: String
     var modifiedTime: Date?
+    var createdTime: Date?
 
     static let folderType = "application/vnd.google-apps.folder"
     static let googleDocType = "application/vnd.google-apps.document"
@@ -94,7 +95,7 @@ struct DriveClient {
             var components = URLComponents(string: "https://www.googleapis.com/drive/v3/files")!
             components.queryItems = [
                 URLQueryItem(name: "q", value: query),
-                URLQueryItem(name: "fields", value: "nextPageToken,files(id,name,mimeType,modifiedTime)"),
+                URLQueryItem(name: "fields", value: "nextPageToken,files(id,name,mimeType,modifiedTime,createdTime)"),
                 URLQueryItem(name: "pageSize", value: "200"),
                 URLQueryItem(name: "orderBy", value: "folder,name"),
                 URLQueryItem(name: "supportsAllDrives", value: "true"),
