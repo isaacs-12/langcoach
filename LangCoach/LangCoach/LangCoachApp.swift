@@ -86,6 +86,7 @@ struct LangCoachApp: App {
             KoreanEvalView()
                 .environment(coach)
         }
+        .modelContainer(container)
         .defaultSize(width: 860, height: 760)
 
         Settings {

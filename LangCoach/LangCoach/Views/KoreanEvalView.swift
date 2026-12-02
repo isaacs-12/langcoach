@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftData
 import AppKit
 
 /// "Korean check": runs the fixed Korean test set against the active provider
@@ -7,9 +8,29 @@ struct KoreanEvalView: View {
     static let windowID = "korean-eval"
 
     @Environment(Coach.self) private var coach
+    @Query(sort: \StudyDocument.importedAt, order: .reverse) private var documents: [StudyDocument]
     @State private var runner = KoreanEvalRunner.shared
     @State private var selectedRunID: EvalRun.ID?
     @State private var copied = false
+
+    /// The two most recent Library notes with bolded text — bold is the answer
+    /// key for the "Your lessons" check.
+    private var lessonCases: [KoreanEval.Case] {
+        let lessons = documents.lazy.compactMap { doc -> (title: String, annotated: String)? in
+            guard let data = doc.formattedData,
+                  let annotated = DocumentImporter.boldAnnotatedText(fromRTF: data),
+                  !KoreanEval.boldKeys(in: annotated).isEmpty else { return nil }
+            return (doc.title, annotated)
+        }
+        return KoreanEval.lessonCases(Array(lessons.prefix(2)))
+    }
+
+    /// Free OpenRouter models share a small daily cap (~50 requests without credit).
+    private var usesFreeQuota: Bool {
+        coach.providerKind == .openrouter && (coach.model.hasSuffix(":free") || coach.quickModel.hasSuffix(":free"))
+    }
+
+    private var plannedCount: Int { runner.isRunning ? runner.total : KoreanEval.cases.count + lessonCases.count }
 
     private var shownRuns: [EvalRun] {
         (runner.current.map { [$0] } ?? []) + runner.runs
@@ -37,6 +58,7 @@ struct KoreanEvalView: View {
 
     // MARK: - Header
 
+    @ViewBuilder
     private var header: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
@@ -47,22 +69,28 @@ struct KoreanEvalView: View {
             }
             Spacer()
             if runner.isRunning {
-                ProgressView(value: Double(runner.completed), total: Double(runner.total))
+                ProgressView(value: Double(runner.completed), total: Double(max(plannedCount, 1)))
                     .frame(width: 140)
-                Text("\(runner.completed)/\(runner.total)")
+                Text("\(runner.completed)/\(plannedCount)")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                 Button("Stop") { runner.cancel() }
             } else {
                 Button {
                     selectedRunID = nil
-                    runner.start(coach: coach)
+                    runner.start(coach: coach, extra: lessonCases)
                 } label: {
-                    Label("Run \(runner.total) tests", systemImage: "play.fill")
+                    Label("Run \(plannedCount) tests", systemImage: "play.fill")
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(!coach.isReady)
             }
+        }
+        if usesFreeQuota && !runner.isRunning {
+            Label("This uses about \(plannedCount) requests. Free OpenRouter models allow about 50 a day, so the check may stop partway and use up today's free requests.",
+                  systemImage: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(Theme.warning)
         }
     }
 
@@ -70,7 +98,7 @@ struct KoreanEvalView: View {
         VStack(spacing: 10) {
             Image(systemName: "checklist").font(.largeTitle).foregroundStyle(.secondary)
             Text("Test a model on real study tasks").font(.headline)
-            Text("Runs \(runner.total) Korean checks — dictionary forms (including irregulars), grading right and wrong translations, vocab extraction, translations, practice sentences, and texting replies. Takes a minute or two. Switch providers in Settings and run again to compare.")
+            Text("Runs \(plannedCount) Korean checks — dictionary forms (including irregulars), grading right and wrong translations, lesson grammar like -길래, vocab extraction, translations, practice sentences, and texting replies. Your two most recent lessons with bold text are included too: the check makes sure their study memory keeps everything your tutor bolded. Takes a few minutes. Switch providers in Settings and run again to compare.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
