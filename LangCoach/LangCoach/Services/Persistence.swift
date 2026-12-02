@@ -168,6 +168,7 @@ final class SyncMonitor {
     let mode: Persistence.Mode
 
     private var inFlight: Set<UUID> = []
+    private var showSyncing: Task<Void, Never>?
     private var observer: NSObjectProtocol?
 
     init(mode: Persistence.Mode) {
@@ -198,10 +199,25 @@ final class SyncMonitor {
     private func handle(id: UUID, finished: Bool, succeeded: Bool, error: String?) {
         guard finished else {
             inFlight.insert(id)
-            phase = .syncing
+            // Every local save starts an export that usually finishes in under a
+            // second (and a background job like distilling saves once per note).
+            // Only say "Syncing…" for work that is still running after a moment,
+            // so the status line doesn't flicker on every save.
+            if phase != .syncing, showSyncing == nil {
+                showSyncing = Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(2))
+                    guard let self, !Task.isCancelled else { return }
+                    self.showSyncing = nil
+                    if !self.inFlight.isEmpty { self.phase = .syncing }
+                }
+            }
             return
         }
         inFlight.remove(id)
+        if inFlight.isEmpty {
+            showSyncing?.cancel()
+            showSyncing = nil
+        }
         if succeeded {
             lastSynced = .now
             if inFlight.isEmpty { phase = .synced }
