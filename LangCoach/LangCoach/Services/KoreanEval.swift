@@ -10,11 +10,13 @@ enum KoreanEval {
     enum Category: String, CaseIterable, Codable {
         case dictionaryForm = "Dictionary form"
         case grading = "Translation grading"
+        case lessonGrammar = "Lesson grammar"
         case vocab = "Vocab extraction"
         case toKorean = "English → Korean"
         case toEnglish = "Korean → English"
         case sentences = "Sentence generation"
         case texting = "Texting reply"
+        case yourLessons = "Your lessons"
     }
 
     struct Outcome {
@@ -57,7 +59,7 @@ enum KoreanEval {
 
     // MARK: - Test set
 
-    static let cases: [Case] = dictionaryCases + gradingCases + vocabCases
+    static let cases: [Case] = dictionaryCases + gradingCases + lessonGrammarCases + vocabCases
         + toKoreanCases + toEnglishCases + sentenceCases + textingCases
 
     /// Conjugated or particle-attached words → dictionary form. Heavy on
@@ -79,6 +81,9 @@ enum KoreanEval {
         ("도와주세요", "이것 좀 도와주세요.", ["도와주다", "돕다"]),
         ("학교에서", "학교에서 한국어를 공부해요.", ["학교"]),
         ("친구한테", "친구한테 선물을 줬어요.", ["친구"]),
+        ("속았어요", "광고에 속았어요.", ["속다"]),
+        ("익숙해요", "저는 더빙된 영화에 익숙해요.", ["익숙하다"]),
+        ("열렸는데", "시내에 크리스마스 마켓이 열렸는데 사람이 정말 많았어요.", ["열리다"]),
     ].map { word, sentence, accepted in
         Case(category: .dictionaryForm, label: "\(word) in “\(sentence)”") { coach in
             let def = try await coach.defineWord(word, in: sentence)
@@ -113,6 +118,35 @@ enum KoreanEval {
             let ok = isRight ? (saysCorrect || fb.score >= 85) : (!saysCorrect && fb.score < 70)
             return Outcome(passed: ok, output: "\(fb.verdict) (\(fb.score)) — \(fb.feedback)",
                            detail: ok ? "" : (isRight ? "should accept this answer" : "should reject this answer"))
+        }
+    }
+
+    /// Finer grammar from a real intermediate lesson: -길래 (observed reason;
+    /// can't take a command or "let's"), -을 정도로, 말이 안 되다, 속다, and
+    /// asking opinions with "-는 거 어떻게 생각하세요" (not "뭐 생각하세요").
+    /// A wrong answer passes if the grader doesn't call it correct — these
+    /// mistakes keep the meaning, so catching them at all is the bar.
+    private static let lessonGrammarCases: [Case] = [
+        (TranslationDirection.enToKo, "The weather was nice, so I went for a walk.", "날씨가 좋길래 산책을 했어요.", true),
+        (.enToKo, "My friend said she was hungry, so I made her ramen.", "친구가 배고프다고 하길래 라면을 끓여 줬어요.", true),
+        (.enToKo, "There were so many people at the store that I just left.", "가게에 사람이 너무 많길래 그냥 나왔어요.", true),
+        (.enToKo, "It's raining, so take an umbrella.", "비가 오길래 우산을 가져가세요.", false),
+        (.enToKo, "The weather is nice, so let's go for a walk.", "날씨가 좋길래 산책합시다.", false),
+        (.enToKo, "It was so beautiful I couldn't believe it.", "믿을 수 없을 정도로 예뻤어요.", true),
+        (.enToKo, "The story doesn't make sense.", "이야기가 말이 안 돼요.", true),
+        (.enToKo, "The story doesn't make sense.", "이야기가 말을 안 해요.", false),
+        (.enToKo, "What do you think about living in Korea?", "한국에 사는 거 어떻게 생각하세요?", true),
+        (.enToKo, "What do you think about living in Korea?", "한국에 사는 거 뭐 생각하세요?", false),
+        (.enToKo, "I'm used to dubbed movies.", "저는 더빙된 영화에 익숙해요.", true),
+        (.enToKo, "I got tricked by an ad.", "광고에 속았어요.", true),
+        (.enToKo, "I got tricked by an ad.", "광고를 속였어요.", false),
+    ].map { direction, prompt, answer, isRight in
+        Case(category: .lessonGrammar, label: "\(prompt) → \(answer) (\(isRight ? "right" : "wrong"))") { coach in
+            let fb = try await coach.gradeTranslation(prompt: prompt, answer: answer, direction: direction)
+            let saysCorrect = fb.verdict.lowercased() == "correct"
+            let ok = isRight ? (saysCorrect || fb.score >= 85) : !saysCorrect
+            return Outcome(passed: ok, output: "\(fb.verdict) (\(fb.score)) — \(fb.feedback)",
+                           detail: ok ? "" : (isRight ? "should accept this answer" : "missed the grammar mistake"))
         }
     }
 
@@ -195,13 +229,15 @@ enum KoreanEval {
         }
     }
 
-    /// Texting replies using the real conversation prompt. Two student messages
-    /// are correct (the coach shouldn't over-correct) and two have one mistake.
+    /// Texting replies using the real conversation prompt. Half the student
+    /// messages are correct (the coach shouldn't over-correct); half have one mistake.
     private static let textingCases: [Case] = [
         ("안녕하세요! 저는 학생이에요.", false),
         ("주말에 뭐 했어요?", false),
         ("어제 친구를 만나요. 같이 영화를 봤어요.", true),
         ("저는 커피을 좋아해요.", true),
+        ("친구가 술을 많이 마셨길래 저는 혼자 집에 갔어요.", false),
+        ("제 동료는 나이가 많이 사람이에요.", true),
     ].map { message, hasMistake in
         Case(category: .texting, label: "“\(message)” (\(hasMistake ? "has a mistake" : "correct"))") { coach in
             let raw = try await coach.reply(
@@ -219,6 +255,68 @@ enum KoreanEval {
             if parsed.hasErrors { output += "  ✎ \(parsed.correction) — \(parsed.note)" }
             return Outcome(passed: problems.isEmpty, output: output, detail: problems.joined(separator: "; "))
         }
+    }
+}
+
+// MARK: - Your lessons
+
+extension KoreanEval {
+    /// One check per lesson: distill it the way the Library does and confirm the
+    /// study memory keeps everything the tutor bolded. Bold is the answer key, so
+    /// this works on any lesson without hand-written expectations. Lessons are
+    /// passed as bold-annotated text (`**bold**`) and never stored by the eval.
+    static func lessonCases(_ lessons: [(title: String, annotated: String)]) -> [Case] {
+        lessons.compactMap { lesson in
+            let keys = boldKeys(in: lesson.annotated)
+            guard !keys.isEmpty else { return nil }
+            return Case(category: .yourLessons,
+                        label: "“\(lesson.title)” keeps all \(keys.count) bolded items") { coach in
+                let memory = try await coach.distillNotes(lesson.annotated)
+                let memoryHangul = hangulOnly(memory)
+                let missed = keys.filter { !covers(memoryHangul, $0) }
+                let compact = memory
+                    .split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+                    .filter { !$0.isEmpty }.joined(separator: " · ")
+                return Outcome(passed: missed.isEmpty, output: String(compact.prefix(700)),
+                               detail: missed.isEmpty ? "" : "dropped: \(missed.joined(separator: ", "))")
+            }
+        }
+    }
+
+    /// The Hangul in each bolded run (runs with no Korean, like headings, are skipped).
+    static func boldKeys(in annotated: String) -> [String] {
+        guard let regex = try? NSRegularExpression(pattern: "\\*\\*(.+?)\\*\\*", options: [.dotMatchesLineSeparators]) else { return [] }
+        let ns = annotated as NSString
+        var seen = Set<String>()
+        return regex.matches(in: annotated, range: NSRange(location: 0, length: ns.length)).compactMap { m in
+            let key = hangulOnly(ns.substring(with: m.range(at: 1)))
+            guard !key.isEmpty, seen.insert(key).inserted else { return nil }
+            return key
+        }
+    }
+
+    /// Short keys (a word or ending) must appear verbatim; a bolded phrase or
+    /// sentence passes if at least half its words made it in.
+    private static func covers(_ memoryHangul: String, _ key: String) -> Bool {
+        if key.count <= 6 { return memoryHangul.contains(key) }
+        return memoryHangul.contains(key) || {
+            let words = key.chunked(maxLength: 2)
+            return Double(words.filter { memoryHangul.contains($0) }.count) >= Double(words.count) / 2
+        }()
+    }
+}
+
+private extension String {
+    /// Consecutive 2-syllable pieces, a cheap stand-in for words in a Hangul-only string.
+    func chunked(maxLength: Int) -> [String] {
+        var out: [String] = []
+        var i = startIndex
+        while i < endIndex {
+            let j = index(i, offsetBy: maxLength, limitedBy: endIndex) ?? endIndex
+            out.append(String(self[i..<j]))
+            i = j
+        }
+        return out
     }
 }
 
@@ -301,7 +399,8 @@ final class KoreanEvalRunner {
     private(set) var current: EvalRun?
     private(set) var isRunning = false
     private(set) var completed = 0
-    var total: Int { KoreanEval.cases.count }
+    /// Size of the run in progress (built-in cases plus any lesson cases).
+    private(set) var total = KoreanEval.cases.count
 
     private var task: Task<Void, Never>?
     private static let storageKey = "eval.koreanRuns"
@@ -313,23 +412,26 @@ final class KoreanEvalRunner {
         }
     }
 
-    func start(coach: Coach) {
+    func start(coach: Coach, extra: [KoreanEval.Case] = []) {
         guard !isRunning else { return }
-        task = Task { _ = await run(coach: coach) }
+        task = Task { _ = await run(coach: coach, extra: extra) }
     }
 
     /// Runs every case against the active provider and returns the finished run
     /// (also saved to `runs`). Nil if a run is already in progress.
-    func run(coach: Coach) async -> EvalRun? {
+    func run(coach: Coach, extra: [KoreanEval.Case] = []) async -> EvalRun? {
         guard !isRunning else { return nil }
+        let cases = KoreanEval.cases + extra
         isRunning = true
         completed = 0
+        total = cases.count
         var run = EvalRun(date: Date(), provider: coach.providerKind.displayName,
                           model: coach.model, quickModel: coach.quickModel, results: [])
         current = run
         // Sequential on purpose: the on-device model rejects concurrent
         // requests, and free cloud tiers rate-limit bursts.
-        for c in KoreanEval.cases {
+        var errorsInARow = 0
+        for c in cases {
             if Task.isCancelled { break }
             let started = Date()
             var result: EvalResult
@@ -339,9 +441,14 @@ final class KoreanEvalRunner {
                 result = EvalResult(category: c.category, label: c.label, passed: o.passed,
                                     output: o.output, detail: o.detail,
                                     seconds: Date().timeIntervalSince(started))
+                errorsInARow = 0
             } catch {
-                // No key / model unavailable fails every case; stop early.
+                // No key / model unavailable fails every case, and three request
+                // errors in a row (rate limits, outages) mean the rest would too —
+                // stop rather than burn a free tier's daily quota.
+                errorsInARow += 1
                 if case LLMError.missingKey = error { fatal = true }
+                if errorsInARow >= 3 { fatal = true }
                 result = EvalResult(category: c.category, label: c.label, passed: false,
                                     output: "", detail: "error: \(error.localizedDescription)",
                                     seconds: Date().timeIntervalSince(started))

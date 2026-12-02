@@ -53,8 +53,10 @@ and OpenAI ([get a key](https://platform.openai.com/api-keys)) work the same way
 provider in Settings and paste the matching key.
 
 Not sure which model to trust with your Korean? **Settings → Tools → Run Korean check…** runs
-48 study tasks (dictionary forms, grading, vocab extraction, translation, texting) against
-the current provider and compares runs side by side.
+66 study tasks (dictionary forms, grading, lesson grammar like -길래, vocab extraction,
+translation, texting) against the current provider and compares runs side by side. It also
+distills your two most recent lessons and checks that everything your tutor **bolded** made
+it into the study memory.
 
 > Until AI is set up the app still opens and stores notes; the AI features (conversation,
 > grading, flashcard generation, note distillation) just stay dormant.
