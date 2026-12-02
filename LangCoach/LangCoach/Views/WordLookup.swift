@@ -8,32 +8,11 @@ enum LookupState {
     case failed(String)
 }
 
-/// Which practice screen a tapped word came from — determines the name of the
-/// dated deck a saved flashcard lands in.
+/// Which practice screen a tapped word came from. Words can be saved as
+/// flashcards from practice screens; the user picks the deck (`AddToDeckControl`).
 enum PracticeSource {
     case conversation
     case translation
-
-    var deckPrefix: String {
-        switch self {
-        case .conversation: return "Conversation practice"
-        case .translation:  return "Translation practice"
-        }
-    }
-
-    /// The deck name for a given day, e.g. "Conversation practice Jul 3, 2026".
-    /// Uses a fixed (locale-independent) format so every session on the same date
-    /// resolves to the exact same name — no duplicate decks.
-    func deckName(on date: Date) -> String {
-        "\(deckPrefix) \(Self.dayFormatter.string(from: date))"
-    }
-
-    private static let dayFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "MMM d, yyyy"
-        return f
-    }()
 }
 
 /// Renders Korean text as a run of individually tappable words. Tapping a word
@@ -48,8 +27,8 @@ enum PracticeSource {
 /// menu keeps "Copy" available.
 struct TappableKoreanText: View {
     let text: String
-    /// The practice screen this text lives on, so a saved word goes to the right
-    /// dated deck. When nil, the "Add to flashcards" action is hidden.
+    /// The practice screen this text lives on. When nil, the "Add to
+    /// flashcards" action is hidden.
     var source: PracticeSource? = nil
 
     @Environment(Coach.self) private var coach
@@ -58,8 +37,8 @@ struct TappableKoreanText: View {
     @State private var openIndex: Int?
     @State private var hoverIndex: Int?
     @State private var lookups: [Int: LookupState] = [:]
-    /// Token indices already saved as a flashcard this session (for popover state).
-    @State private var savedIndices: Set<Int> = []
+    /// Token index → name of the deck it was saved to this session (popover state).
+    @State private var savedDecks: [Int: String] = [:]
 
     /// Whitespace-separated tokens, kept with their punctuation for display.
     private var tokens: [String] {
@@ -114,10 +93,10 @@ struct TappableKoreanText: View {
                     word: clean,
                     state: lookups[index] ?? .loading,
                     canSave: source != nil,
-                    isSaved: savedIndices.contains(index),
-                    onSave: { def in
-                        saveFlashcard(def, tappedWord: clean)
-                        savedIndices.insert(index)
+                    savedToDeck: savedDecks[index],
+                    onSave: { def, deck in
+                        saveFlashcard(def, tappedWord: clean, to: deck)
+                        savedDecks[index] = deck.name
                     }
                 )
                 .wordLookupPresentation()
@@ -174,15 +153,15 @@ struct TappableKoreanText: View {
         return (try? modelContext.fetch(descriptor))?.first?.definition
     }
 
-    /// Saves a looked-up word as a flashcard in today's practice deck, creating
-    /// that deck once and reusing it for every later save on the same date.
-    /// Skips silently if the same word is already in the deck (no duplicates).
-    private func saveFlashcard(_ def: WordDefinition, tappedWord: String) {
-        guard let source else { return }
+    /// Saves a looked-up word as a flashcard in the deck the user picked. Skips
+    /// the insert if the same word is already in that deck (no duplicates).
+    private func saveFlashcard(_ def: WordDefinition, tappedWord: String, to deck: Deck) {
         let korean = def.dictionaryForm.isEmpty ? tappedWord : def.dictionaryForm
         guard !korean.isEmpty else { return }
-        let deck = practiceDeck(for: source)
-        if deck.allCards.contains(where: { $0.korean == korean }) { return }
+        if deck.allCards.contains(where: { $0.korean == korean }) {
+            try? modelContext.save()
+            return
+        }
         let card = Flashcard(
             korean: korean,
             english: def.meaning,
@@ -193,20 +172,6 @@ struct TappableKoreanText: View {
         )
         modelContext.insert(card)
         try? modelContext.save()
-    }
-
-    /// Finds today's dated deck for this practice source, or creates it. Fetching
-    /// by exact name guarantees a single deck per (source, day) across sessions.
-    private func practiceDeck(for source: PracticeSource) -> Deck {
-        let name = source.deckName(on: Date())
-        var descriptor = FetchDescriptor<Deck>(predicate: #Predicate { $0.name == name })
-        descriptor.fetchLimit = 1
-        if let existing = try? modelContext.fetch(descriptor).first {
-            return existing
-        }
-        let deck = Deck(name: name, detail: "Saved while practicing")
-        modelContext.insert(deck)
-        return deck
     }
 
     /// Strips leading/trailing punctuation so "먹었어요?" looks up as "먹었어요".
@@ -224,9 +189,9 @@ struct WordDefinitionPopover: View {
     let state: LookupState
     /// Whether this text supports saving words as flashcards.
     var canSave: Bool = false
-    /// Whether this word has already been saved (shows a confirmed state).
-    var isSaved: Bool = false
-    var onSave: ((WordDefinition) -> Void)? = nil
+    /// The deck this word was already saved to, if any (shows a confirmed state).
+    var savedToDeck: String? = nil
+    var onSave: ((WordDefinition, Deck) -> Void)? = nil
 
     var body: some View {
         Group {
@@ -292,18 +257,7 @@ struct WordDefinitionPopover: View {
             }
             if canSave, let onSave {
                 Divider()
-                Button {
-                    if !isSaved { onSave(def) }
-                } label: {
-                    Label(
-                        isSaved ? "Added to flashcards" : "Add to flashcards",
-                        systemImage: isSaved ? "checkmark.circle.fill" : "plus.circle"
-                    )
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(isSaved ? Theme.success : Theme.accent)
-                }
-                .buttonStyle(.plain)
-                .disabled(isSaved)
+                AddToDeckControl(addedTo: savedToDeck) { deck in onSave(def, deck) }
             }
         }
     }

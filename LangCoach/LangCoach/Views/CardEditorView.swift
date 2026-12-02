@@ -16,6 +16,8 @@ struct CardEditorView: View {
     @State private var notes = ""
     @State private var keepOpen = true
     @State private var savedCount = 0
+    /// Adding a card to a deck by hand makes it the default for "Add to flashcards".
+    @AppStorage(DeckMemory.key) private var lastDeckData: Data?
     @FocusState private var koreanFocused: Bool
 
     private var isEditing: Bool { card != nil }
@@ -101,6 +103,7 @@ struct CardEditorView: View {
         context.insert(Flashcard(korean: trimmed.korean, english: trimmed.english, reading: trimmed.reading,
                                  example: trimmed.example, notes: trimmed.notes, deck: deck))
         try? context.save()
+        lastDeckData = DeckMemory.data(for: deck)
         savedCount += 1
         if keepOpen {
             korean = ""; english = ""; reading = ""; example = ""; notes = ""
