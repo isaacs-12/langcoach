@@ -21,9 +21,13 @@ make run          # build macOS Debug (unsigned) and launch
 make build-ios    # compile for the iOS Simulator (unsigned)
 make test         # swift test — Core unit tests, no Xcode project involved (works on Linux too)
 make test-server  # ruff + mypy + pytest for server/
+make run-signed   # signed Debug, iCloud *Development* (team ID read from the Developer ID cert)
+make install-mac  # Developer ID build, iCloud *Production*, installed in /Applications (no publish)
+make testflight   # archive + upload the iOS app (DRY_RUN=1: export only)
+make cloudkit-schema  # create every record type in CloudKit Development before a Production deploy
 ```
 
-Unsigned builds carry no entitlements, so they run local-only (no iCloud sync) — that is expected, not a bug.
+Unsigned builds carry no entitlements, so they run local-only (no iCloud sync) — that is expected, not a bug. Each build flavour keeps its own library file (`Persistence.storeURL`): unsandboxed builds must never use the shared `~/Library/Application Support/default.store` (other system processes use it — one wiped a library), and Development-environment builds use `Development.store` so they never mix records into the Production library. Don't commit `DEVELOPMENT_TEAM`; the make targets pass it.
 
 **There is no UI test target.** Verification is: `make test` for logic, building **both** platforms, and running the app. CI (`.github/workflows/ci.yml`) builds macOS + iOS, runs the Core tests and the server suite, and publishes compiler diagnostics as a "Diagnostics (platform)" check run via `scripts/ci-xcodebuild.sh`.
 

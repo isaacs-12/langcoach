@@ -24,23 +24,26 @@ enum Persistence {
         case inMemory(reason: String)
     }
 
-    static var schema: Schema {
-        Schema([
-            StudyDocument.self, NoteFolder.self, Deck.self, Flashcard.self,
-            PracticeSentence.self, ChatSession.self, WordEntry.self, StudyDay.self,
-        ])
-    }
+    static let modelTypes: [any PersistentModel.Type] = [
+        StudyDocument.self, NoteFolder.self, Deck.self, Flashcard.self,
+        PracticeSentence.self, ChatSession.self, WordEntry.self, StudyDay.self,
+    ]
+
+    static var schema: Schema { Schema(modelTypes) }
 
     static var iCloudEnabledByUser: Bool {
         UserDefaults.standard.object(forKey: iCloudEnabledKey) as? Bool ?? true
     }
 
     static func makeContainer() -> (container: ModelContainer, mode: Mode) {
+        #if DEBUG
+        initializeCloudKitSchemaIfRequested()
+        #endif
         let schema = schema
         let wantsCloud = iCloudEnabledByUser && hasCloudEntitlement
         if wantsCloud {
             do {
-                let config = if let url = unsandboxedStoreURL {
+                let config = if let url = storeURL {
                     ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .automatic)
                 } else {
                     ModelConfiguration(schema: schema, cloudKitDatabase: .automatic)
@@ -57,32 +60,94 @@ enum Persistence {
         return localContainer(schema, reason: reason)
     }
 
-    /// Where an **unsandboxed** build keeps its store, or `nil` to use SwiftData's
-    /// default location.
+    /// Where this build keeps its store, or `nil` for SwiftData's default
+    /// (`Application Support/default.store`, inside the app's container).
     ///
-    /// SwiftData's default is `Application Support/default.store`. Inside the app
-    /// sandbox that path is private to the app, but an unsigned (unsandboxed) Mac
-    /// build resolves it to `~/Library/Application Support/default.store` — a file
-    /// any other unsandboxed SwiftData process also defaults to. Apple's
-    /// `icloudmailagent` is one: it opened a Lang Coach library there and
-    /// lightweight-migrated it to its own schema, dropping every table. So
-    /// unsandboxed builds get a file of their own. Sandboxed builds keep the
-    /// default path so existing installs find their library where it already is.
-    static var unsandboxedStoreURL: URL? {
+    /// - **Unsandboxed (unsigned) Mac builds** get a file of their own. Outside the
+    ///   sandbox the default resolves to `~/Library/Application Support/default.store`,
+    ///   which any other unsandboxed SwiftData process also defaults to. Apple's
+    ///   `icloudmailagent` is one: it opened a Lang Coach library there and
+    ///   lightweight-migrated it to its own schema, dropping every table.
+    /// - **Signed Mac builds that sync with CloudKit's Development environment**
+    ///   (run from Xcode / `make`) use `Development.store`. They share the app
+    ///   container with the installed app, which syncs with Production; one file
+    ///   used by both would hold records already marked as uploaded to the other
+    ///   environment, so they would never reach it.
+    /// - Everything else (installed Mac app, iOS) keeps the default path, so
+    ///   existing installs find their library where it already is.
+    static var storeURL: URL? {
         #if os(macOS)
-        guard ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] == nil else { return nil }
-        let base = URL.applicationSupportDirectory
-            .appending(path: Bundle.main.bundleIdentifier ?? "com.byisaacs.LangCoach", directoryHint: .isDirectory)
-        try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        return base.appending(path: "LangCoach.store")
-        #else
+        if ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] == nil {
+            let base = URL.applicationSupportDirectory
+                .appending(path: Bundle.main.bundleIdentifier ?? "com.byisaacs.LangCoach", directoryHint: .isDirectory)
+            try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+            return base.appending(path: "LangCoach.store")
+        }
+        if usesDevelopmentCloudKit {
+            return URL.applicationSupportDirectory.appending(path: "Development.store")
+        }
+        #endif
         return nil
+    }
+
+    #if DEBUG
+    /// `make cloudkit-schema` (launch argument `-InitializeCloudKitSchema YES`):
+    /// create every record type in the CloudKit **Development** environment, so
+    /// the whole schema can be deployed to Production at once. Without this,
+    /// CloudKit only learns a type when a record of it is first uploaded, and a
+    /// type missing from Production can never sync from TestFlight or the
+    /// installed app. Uses a throwaway store; the library is untouched.
+    private static func initializeCloudKitSchemaIfRequested() {
+        guard UserDefaults.standard.bool(forKey: "InitializeCloudKitSchema") else { return }
+        guard usesDevelopmentCloudKit else {
+            NSLog("CloudKitSchema: skipped — needs a development-signed build with the iCloud entitlement")
+            return
+        }
+        do {
+            let url = URL.temporaryDirectory.appending(path: "cloudkit-schema-\(UUID().uuidString).store")
+            let description = NSPersistentStoreDescription(url: url)
+            description.cloudKitContainerOptions = NSPersistentCloudKitContainerOptions(
+                containerIdentifier: "iCloud.com.byisaacs.LangCoach")
+            description.shouldAddStoreAsynchronously = false
+            guard let model = NSManagedObjectModel.makeManagedObjectModel(for: modelTypes) else {
+                NSLog("CloudKitSchema: FAILED — couldn't build the managed object model")
+                return
+            }
+            let container = NSPersistentCloudKitContainer(name: "CloudKitSchema", managedObjectModel: model)
+            container.persistentStoreDescriptions = [description]
+            var loadError: Error?
+            container.loadPersistentStores { _, error in loadError = error }
+            if let loadError { throw loadError }
+            try container.initializeCloudKitSchema()
+            for store in container.persistentStoreCoordinator.persistentStores {
+                try container.persistentStoreCoordinator.remove(store)
+            }
+            try? FileManager.default.removeItem(at: url)
+            NSLog("CloudKitSchema: OK — all record types created in Development")
+        } catch {
+            NSLog("CloudKitSchema: FAILED — %@", String(describing: error))
+        }
+    }
+    #endif
+
+    /// Whether this build syncs with CloudKit's Development environment. Exported
+    /// builds (Developer ID, TestFlight) carry an explicit `Production`
+    /// environment entitlement; development-signed builds carry none, which
+    /// means Development. iOS can't read its own entitlements, so this is
+    /// macOS-only (iOS builds that reach users are always Production).
+    static var usesDevelopmentCloudKit: Bool {
+        #if os(macOS)
+        guard hasCloudEntitlement, let task = SecTaskCreateFromSelf(nil) else { return false }
+        let env = SecTaskCopyValueForEntitlement(task, "com.apple.developer.icloud-container-environment" as CFString, nil)
+        return (env as? String) != "Production"
+        #else
+        return false
         #endif
     }
 
     private static func localContainer(_ schema: Schema, reason: String) -> (ModelContainer, Mode) {
         do {
-            let config = if let url = unsandboxedStoreURL {
+            let config = if let url = storeURL {
                 ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
             } else {
                 ModelConfiguration(schema: schema, cloudKitDatabase: .none)
@@ -109,7 +174,7 @@ enum Persistence {
     /// still empty this does nothing and just records that it ran.)
     @MainActor
     static func queueExistingRecordsForUpload(in container: ModelContainer, mode: Mode) {
-        let key = "sync.didQueueExistingRecords"
+        let key = "sync.didQueueExistingRecords" + (usesDevelopmentCloudKit ? ".development" : "")
         guard mode == .iCloud, !UserDefaults.standard.bool(forKey: key) else { return }
         let context = container.mainContext
         let nudge: TimeInterval = 0.001
