@@ -1,9 +1,10 @@
 import SwiftData
 import SwiftUI
 
-/// A quick quiz over the learner's own cards: multiple choice both ways,
-/// listening (text-to-speech), and typing. Everything is generated and checked
-/// on-device, so it works with no connection at all.
+/// A quiz over the learner's own cards — multiple choice, written and listening
+/// questions in either direction — or an adaptive Learn session (multiple
+/// choice, then written, repeating misses until every card is learned).
+/// Everything is generated and checked on-device, so it works with no connection.
 struct DrillSessionView: View {
     let request: DrillRequest
 
@@ -18,6 +19,8 @@ struct DrillSessionView: View {
     @State private var typedResult: AnswerChecker.Result?
     @State private var correctCount = 0
     @State private var missed: [DrillCard] = []
+    /// Learn mode's adaptive queue; nil for a fixed quiz.
+    @State private var learn: LearnSession?
     @FocusState private var typingFocused: Bool
 
     private var current: DrillQuestion? {
@@ -28,13 +31,12 @@ struct DrillSessionView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SessionTopBar(title: request.title,
-                          subtitle: questions.isEmpty ? "Quiz" : "Question \(min(index + 1, questions.count)) of \(questions.count)") {
+            SessionTopBar(title: request.title, subtitle: subtitle) {
                 Text("\(correctCount) ✓")
                     .font(.subheadline.weight(.semibold).monospacedDigit())
                     .foregroundStyle(Theme.success)
             }
-            ProgressView(value: Double(index), total: Double(max(1, questions.count)))
+            ProgressView(value: progress.done, total: max(1, progress.total))
                 .tint(Theme.accent)
                 .padding(.horizontal)
             if let question = current {
@@ -53,6 +55,22 @@ struct DrillSessionView: View {
         .sheetFrame(width: 620, height: 600)
         .background(PracticeBackground())
         .onAppear(perform: start)
+    }
+
+    private var subtitle: String {
+        if let learn { return "Learn · \(learn.learned) of \(learn.total) learned" }
+        return questions.isEmpty ? "Quiz" : "Question \(min(index + 1, questions.count)) of \(questions.count)"
+    }
+
+    private var progress: (done: Double, total: Double) {
+        if let learn { return (Double(learn.learned), Double(learn.total)) }
+        return (Double(index), Double(questions.count))
+    }
+
+    /// Whether the question on screen is the last one.
+    private var isLast: Bool {
+        if let learn { return learn.isFinished }
+        return index + 1 >= questions.count
     }
 
     // MARK: - Question
@@ -82,7 +100,7 @@ struct DrillSessionView: View {
 
     private func promptCard(_ question: DrillQuestion) -> some View {
         VStack(spacing: 12) {
-            if question.kind == .listening {
+            if question.kind.isListening {
                 Button {
                     Speaker.shared.speak(question.card.korean)
                 } label: {
@@ -103,13 +121,15 @@ struct DrillSessionView: View {
                 if answered {
                     Text(question.card.korean)
                         .font(.system(.title2, design: .rounded).weight(.semibold))
+                    Text(question.card.english).font(.callout).foregroundStyle(.secondary)
                 }
             } else {
                 Text(question.prompt)
                     .font(.system(size: 30, weight: .semibold, design: .rounded))
                     .multilineTextAlignment(.center)
                     .minimumScaleFactor(0.5)
-                if question.kind == .meaningChoice {
+                if !question.kind.answersInKorean {
+                    // The prompt is Korean: let it be heard.
                     SpeakButton(text: question.card.korean)
                 }
             }
@@ -155,9 +175,11 @@ struct DrillSessionView: View {
     }
 
     private func typingField(_ question: DrillQuestion) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            FieldLabel(text: "Type the Korean")
-            TextField("한국어로…", text: $typed)
+        let korean = question.kind.answersInKorean
+        return VStack(alignment: .leading, spacing: 10) {
+            FieldLabel(text: question.kind == .dictation ? "Type what you hear"
+                       : korean ? "Type the Korean" : "Type the meaning")
+            TextField(korean ? "한국어로…" : "In English…", text: $typed)
                 .softField()
                 .answerInput()
                 .focused($typingFocused)
@@ -173,8 +195,8 @@ struct DrillSessionView: View {
                             .foregroundStyle(color(for: result.verdict))
                         if result.verdict != .correct {
                             HStack(spacing: 4) {
-                                Text(question.card.korean).font(.title3.weight(.semibold))
-                                SpeakButton(text: question.card.korean)
+                                Text(question.correctAnswer).font(.title3.weight(.semibold))
+                                if korean { SpeakButton(text: question.card.korean) }
                             }
                         }
                     }
@@ -191,7 +213,7 @@ struct DrillSessionView: View {
             if !question.kind.isMultipleChoice, !answered {
                 Button("I don't know") {
                     typed = ""
-                    finishTyped(question, result: .init(verdict: .incorrect, similarity: 0, closest: question.card.korean))
+                    finishTyped(question, result: .init(verdict: .incorrect, similarity: 0, closest: question.correctAnswer))
                 }
                 .buttonStyle(.borderless)
             }
@@ -200,7 +222,7 @@ struct DrillSessionView: View {
                 Button {
                     advance()
                 } label: {
-                    Label(index + 1 < questions.count ? "Next" : "Finish", systemImage: "arrow.right")
+                    Label(isLast ? "Finish" : "Next", systemImage: "arrow.right")
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
@@ -231,14 +253,14 @@ struct DrillSessionView: View {
                     Text("Add some flashcards first — or install a starter deck from Today.")
                         .foregroundStyle(.secondary).multilineTextAlignment(.center)
                 } else {
-                    Text("\(correctCount) of \(questions.count) correct")
+                    Text(summaryTitle)
                         .font(.system(.title2, design: .rounded).weight(.bold))
                     if missed.isEmpty {
                         Text("Perfect round. 잘했어요!").foregroundStyle(.secondary)
                     } else {
                         VStack(alignment: .leading, spacing: 8) {
                             FieldLabel(text: "Worth another look")
-                            ForEach(missed, id: \.id) { card in
+                            ForEach(uniqueMissed, id: \.id) { card in
                                 HStack {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(card.korean).font(.body.weight(.semibold))
@@ -264,6 +286,20 @@ struct DrillSessionView: View {
         }
     }
 
+    private var summaryTitle: String {
+        if let learn {
+            let firstTime = learn.firstTry.values.filter { $0 }.count
+            return "\(learn.total) learned · \(firstTime) right first time"
+        }
+        return "\(correctCount) of \(questions.count) correct"
+    }
+
+    /// Missed cards, once each (Learn can miss the same card more than once).
+    private var uniqueMissed: [DrillCard] {
+        var seen = Set<String>()
+        return missed.filter { seen.insert($0.id).inserted }
+    }
+
     // MARK: - Logic
 
     private func start() {
@@ -272,18 +308,27 @@ struct DrillSessionView: View {
         for card in request.cards { byID[card.drillCard.id] = card }
         cardsByID = byID
         var rng = SystemRandomNumberGenerator()
-        questions = DrillEngine.makeSession(
-            cards: request.cards.map(\.drillCard),
-            pool: request.pool.map(\.drillCard),
-            kinds: request.kinds,
-            count: request.count,
-            using: &rng)
+        switch request.mode {
+        case .quiz:
+            questions = DrillEngine.makeSession(
+                cards: request.cards.map(\.drillCard),
+                pool: request.pool.map(\.drillCard),
+                kinds: request.kinds,
+                count: request.count,
+                using: &rng)
+        case .learn:
+            var session = LearnSession(cards: request.cards.map(\.drillCard),
+                                       pool: request.pool.map(\.drillCard),
+                                       answerIn: request.answerIn)
+            if let first = session.next(using: &rng) { questions = [first] }
+            learn = session
+        }
         prepareQuestion()
     }
 
     private func prepareQuestion() {
         guard let question = current else { return }
-        if question.kind == .listening {
+        if question.kind.isListening {
             Speaker.shared.speak(question.card.korean)
         }
         typingFocused = !question.kind.isMultipleChoice
@@ -297,7 +342,8 @@ struct DrillSessionView: View {
 
     private func submitTyped(_ question: DrillQuestion) {
         guard !answered, !typed.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-        let result = AnswerChecker.check(typed, accepted: [question.card.korean], language: .korean)
+        let result = AnswerChecker.check(typed, accepted: [question.correctAnswer],
+                                         language: question.kind.answersInKorean ? .korean : .english)
         finishTyped(question, result: result)
     }
 
@@ -308,6 +354,9 @@ struct DrillSessionView: View {
     }
 
     private func finish(_ question: DrillQuestion, correct: Bool) {
+        // Learn asks cards repeatedly; only the first attempt is a review.
+        let firstAttempt = learn.map { $0.firstTry[question.card.id] == nil } ?? true
+        learn?.record(question, correct: correct)
         if correct {
             correctCount += 1
             Haptics.success()
@@ -318,7 +367,7 @@ struct DrillSessionView: View {
         // A quiz answer counts as a review when the card was due (or new), so
         // drilling keeps the spaced-repetition schedule honest without
         // resetting cards that weren't up for review.
-        if let card = cardsByID[question.card.id], card.isDue {
+        if firstAttempt, let card = cardsByID[question.card.id], card.isDue {
             card.review(correct ? .good : .again)
         }
         StudyActivity.record(.drillAnswer, in: context)
@@ -328,6 +377,12 @@ struct DrillSessionView: View {
         selectedChoice = nil
         typedResult = nil
         typed = ""
+        if learn != nil {
+            var rng = SystemRandomNumberGenerator()
+            if let next = learn?.next(using: &rng) {
+                questions.append(next)
+            }
+        }
         withAnimation(.easeInOut(duration: 0.15)) { index += 1 }
         prepareQuestion()
     }

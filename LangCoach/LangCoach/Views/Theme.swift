@@ -131,10 +131,11 @@ struct PaneHeader<Trailing: View>: View {
     }
 
     private var buttons: some View {
+        // fixedSize keeps each label on one line. (Not .lineLimit(1): that is
+        // environment, and would leak into popovers the buttons present.)
         HStack(spacing: 10) {
             trailing()
         }
-        .lineLimit(1)
         .fixedSize(horizontal: true, vertical: false)
     }
 }

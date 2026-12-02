@@ -69,6 +69,11 @@ final class HangulTests: XCTestCase {
 }
 
 final class AnswerCheckerTests: XCTestCase {
+    func testEnglishIgnoresCaseAndArticles() {
+        XCTAssertEqual(AnswerChecker.check("just a moment", accepted: ["Just a moment"], language: .english).verdict, .correct)
+        XCTAssertEqual(AnswerChecker.check("Just moment", accepted: ["Just a moment"], language: .english).verdict, .correct)
+    }
+
     func testKoreanIgnoresSpacingAndPunctuation() {
         let r = AnswerChecker.check("저는 학생 이에요", accepted: ["저는 학생이에요."], language: .korean)
         XCTAssertEqual(r.verdict, .correct)
@@ -196,9 +201,64 @@ final class DrillEngineTests: XCTestCase {
         var rng = SeededRNG(2)
         let one = [DrillCard(id: "a", korean: "네", english: "yes")]
         let session = DrillEngine.makeSession(cards: one, pool: one, kinds: [.meaningChoice], count: 5, using: &rng)
-        XCTAssertEqual(session.map(\.kind), [.typing])
-        XCTAssertEqual(session[0].prompt, "yes")
-        XCTAssertEqual(session[0].correctAnswer, "네")
+        // Same direction, written instead: answer in English.
+        XCTAssertEqual(session.map(\.kind), [.writeMeaning])
+        XCTAssertEqual(session[0].prompt, "네")
+        XCTAssertEqual(session[0].correctAnswer, "yes")
+        let reverse = DrillEngine.makeSession(cards: one, pool: one, kinds: [.koreanChoice], count: 1, using: &rng)
+        XCTAssertEqual(reverse.map(\.kind), [.typing])
+        XCTAssertEqual(reverse[0].prompt, "yes")
+        XCTAssertEqual(reverse[0].correctAnswer, "네")
+    }
+
+    func testQuestionFormatsMapToDirections() {
+        XCTAssertEqual(QuestionFormat.kinds([.written], answerIn: .korean), [.typing])
+        XCTAssertEqual(QuestionFormat.kinds([.written], answerIn: .english), [.writeMeaning])
+        XCTAssertEqual(Set(QuestionFormat.kinds([.multipleChoice, .listening], answerIn: .both)),
+                       [.koreanChoice, .meaningChoice, .dictation, .listening])
+        let dictation = DrillQuestion(id: 0, kind: .dictation, card: cards[0])
+        XCTAssertEqual(dictation.prompt, "단어0")
+        XCTAssertEqual(dictation.correctAnswer, "단어0")
+        let written = DrillQuestion(id: 0, kind: .writeMeaning, card: cards[0])
+        XCTAssertEqual(written.prompt, "단어0")
+        XCTAssertEqual(written.correctAnswer, "word 0")
+    }
+
+    func testLearnAsksMultipleChoiceThenWrittenUntilLearned() {
+        var rng = SeededRNG(5)
+        var learn = LearnSession(cards: Array(cards.prefix(3)), pool: cards, answerIn: .korean)
+        var asked: [String: [DrillKind]] = [:]
+        var steps = 0
+        while let q = learn.next(using: &rng) {
+            asked[q.card.id, default: []].append(q.kind)
+            // Miss each card's first written attempt once.
+            let missFirstWritten = q.kind == .typing && asked[q.card.id]!.filter { $0 == .typing }.count == 1
+            learn.record(q, correct: !missFirstWritten)
+            steps += 1
+            XCTAssertLessThan(steps, 50)
+        }
+        XCTAssertTrue(learn.isFinished)
+        XCTAssertEqual(learn.learned, 3)
+        for card in cards.prefix(3) {
+            XCTAssertEqual(asked[card.id], [.koreanChoice, .typing, .typing])
+            XCTAssertEqual(learn.firstTry[card.id], true)
+        }
+    }
+
+    func testLearnRepeatsMissesSoon() {
+        var rng = SeededRNG(6)
+        var learn = LearnSession(cards: Array(cards.prefix(6)), pool: cards, answerIn: .english)
+        let first = learn.next(using: &rng)!
+        learn.record(first, correct: false)
+        XCTAssertEqual(learn.firstTry[first.card.id], false)
+        var order: [String] = []
+        for _ in 0..<3 {
+            let q = learn.next(using: &rng)!
+            order.append(q.card.id)
+            learn.record(q, correct: true)
+        }
+        // Missed card comes back third (after two others), still as multiple choice.
+        XCTAssertEqual(order[2], first.card.id)
     }
 
     func testDuplicateMeaningsNeverAppearAsDistractors() {

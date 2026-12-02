@@ -68,12 +68,50 @@ struct DrillRequest: Identifiable {
     let pool: [Flashcard]
     var kinds: [DrillKind] = [.meaningChoice, .koreanChoice, .listening, .typing]
     var count: Int = 12
+    /// A fixed quiz, or an adaptive Learn session that repeats cards until learned.
+    var mode: DrillMode = .quiz
+    /// Learn mode: which language the learner answers in.
+    var answerIn: AnswerSide = .both
+}
+
+enum DrillMode { case quiz, learn }
+
+/// The three ways to study a set of cards, chosen in `StudySetupView`.
+enum StudyMode: String, CaseIterable, Identifiable {
+    case flashcards, learn, quiz
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .flashcards: return "Flashcards"
+        case .learn: return "Learn"
+        case .quiz: return "Quiz"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .flashcards: return "rectangle.on.rectangle.angled"
+        case .learn: return "graduationcap"
+        case .quiz: return "bolt.fill"
+        }
+    }
+
+    var blurb: String {
+        switch self {
+        case .flashcards: return "Flip each card, then grade how well you knew it."
+        case .learn: return "Multiple choice first, then written. Missed cards come back until you've got them all."
+        case .quiz: return "A one-pass test with the question types you pick."
+        }
+    }
 }
 
 // MARK: - Setup
 
-/// Lets the user pick what to study from a pool of cards and how, then start
-/// either a spaced-repetition review or a quiz drill.
+/// Lets the user pick what to study from a pool of cards and how — flashcards
+/// (either side, optionally typing the answer), Learn, or a quiz with chosen
+/// question types — then starts it. Choices are remembered between sessions.
 struct StudySetupView: View {
     let title: String
     let pool: [Flashcard]
@@ -84,6 +122,10 @@ struct StudySetupView: View {
 
     @State private var filter: StudyFilter
     @State private var order: StudyOrder = .inOrder
+    @AppStorage("study.mode") private var mode: StudyMode = .flashcards
+    @AppStorage("study.answerIn") private var answerIn: AnswerSide = .english
+    @AppStorage("study.typeAnswers") private var typeAnswers = false
+    @AppStorage("study.quizFormats") private var quizFormatsRaw = "multipleChoice,written"
 
     init(title: String, pool: [Flashcard], distractorPool: [Flashcard],
          onStudy: @escaping (StudyRequest) -> Void, onDrill: @escaping (DrillRequest) -> Void) {
@@ -96,44 +138,107 @@ struct StudySetupView: View {
         _filter = State(initialValue: pool.contains(where: \.isDue) ? .due : .all)
     }
 
-    private var resolved: [Flashcard] { resolveStudyCards(pool, filter: filter, order: order) }
+    private var resolved: [Flashcard] {
+        // Learn and Quiz always mix the order; only flashcards offer "in order".
+        resolveStudyCards(pool, filter: filter, order: mode == .flashcards ? order : .shuffle)
+    }
+
+    private var quizFormats: Set<QuestionFormat> {
+        Set(quizFormatsRaw.split(separator: ",").compactMap { QuestionFormat(rawValue: String($0)) })
+    }
+
+    private func toggle(_ format: QuestionFormat) {
+        var formats = quizFormats
+        if formats.contains(format) { formats.remove(format) } else { formats.insert(format) }
+        quizFormatsRaw = QuestionFormat.allCases.filter(formats.contains).map(\.rawValue).joined(separator: ",")
+    }
+
+    private var canStart: Bool {
+        !resolved.isEmpty && (mode != .quiz || !quizFormats.isEmpty)
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Study \(title)").font(.system(.headline, design: .rounded))
-            VStack(alignment: .leading, spacing: 6) {
-                FieldLabel(text: "Cards")
-                PillPicker(items: StudyFilter.allCases, selection: $filter) { $0.label }
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                FieldLabel(text: "Order")
-                PillPicker(items: StudyOrder.allCases, selection: $order) { $0.label }
-            }
-            Text("\(resolved.count) card\(resolved.count == 1 ? "" : "s")")
-                .font(.caption).foregroundStyle(.secondary)
-            HStack(spacing: 10) {
-                Button {
-                    onDrill(DrillRequest(title: title, cards: resolved, pool: distractorPool,
-                                         count: min(15, resolved.count)))
-                } label: {
-                    Label("Quiz", systemImage: "bolt.fill").frame(maxWidth: .infinity)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Study \(title)").font(.system(.headline, design: .rounded))
+                VStack(alignment: .leading, spacing: 6) {
+                    PillPicker(items: StudyMode.allCases, selection: $mode) { $0.label }
+                    Text(mode.blurb).font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-                Button {
-                    onStudy(StudyRequest(title: title, cards: resolved))
-                } label: {
-                    Label("Flashcards", systemImage: "play.fill").frame(maxWidth: .infinity)
+                VStack(alignment: .leading, spacing: 6) {
+                    FieldLabel(text: "Cards")
+                    PillPicker(items: StudyFilter.allCases, selection: $filter) { $0.label }
+                }
+                if mode == .flashcards {
+                    VStack(alignment: .leading, spacing: 6) {
+                        FieldLabel(text: "Order")
+                        PillPicker(items: StudyOrder.allCases, selection: $order) { $0.label }
+                    }
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    FieldLabel(text: "Answer in")
+                    PillPicker(items: AnswerSide.allCases, selection: $answerIn) { $0.label }
+                }
+                if mode == .flashcards {
+                    Toggle(isOn: $typeAnswers) {
+                        Label("Type my answers", systemImage: "keyboard")
+                            .font(.subheadline.weight(.medium))
+                    }
+                    .tint(Theme.accent)
+                }
+                if mode == .quiz {
+                    VStack(alignment: .leading, spacing: 8) {
+                        FieldLabel(text: "Question types")
+                        FlowLayout(spacing: 8) {
+                            ForEach(QuestionFormat.allCases) { format in
+                                Button { toggle(format) } label: {
+                                    Label(format.label, systemImage: format.symbol)
+                                }
+                                .buttonStyle(ChipStyle(selected: quizFormats.contains(format)))
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(20)
+        }
+        // The start button stays on screen however far the options scroll.
+        .safeAreaInset(edge: .bottom) {
+            VStack(spacing: 8) {
+                Text("\(resolved.count) card\(resolved.count == 1 ? "" : "s")")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button(action: start) {
+                    Label("Start \(mode.label.lowercased())", systemImage: mode.symbol)
+                        .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .tint(Theme.accent)
+                .disabled(!canStart)
+                .keyboardShortcut(.defaultAction)
             }
-            .disabled(resolved.isEmpty)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .background(.bar)
         }
-        .padding(20)
-        .frame(minWidth: 300)
-        .presentationDetents([.height(330)])
+        .frame(minWidth: 320, idealHeight: 500)
+        .presentationDetents([.medium, .large])
+    }
+
+    private func start() {
+        let cards = resolved
+        switch mode {
+        case .flashcards:
+            onStudy(StudyRequest(title: title, cards: cards))
+        case .learn:
+            onDrill(DrillRequest(title: title, cards: cards, pool: distractorPool,
+                                 count: cards.count, mode: .learn, answerIn: answerIn))
+        case .quiz:
+            onDrill(DrillRequest(title: title, cards: cards, pool: distractorPool,
+                                 kinds: QuestionFormat.kinds(quizFormats, answerIn: answerIn),
+                                 count: min(20, cards.count)))
+        }
     }
 }
 
@@ -153,8 +258,12 @@ struct StudySessionView: View {
     @State private var revealed = false
     @State private var reviewedCount = 0
     @State private var startCount = 0
-    @AppStorage("study.koreanFirst") private var koreanFirst = true
+    @AppStorage("study.answerIn") private var answerIn: AnswerSide = .english
+    @AppStorage("study.typeAnswers") private var typeAnswers = false
     @AppStorage("study.autoSpeak") private var autoSpeak = false
+    @State private var typed = ""
+    @State private var typedResult: AnswerChecker.Result?
+    @FocusState private var typingFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -172,7 +281,10 @@ struct StudySessionView: View {
                     .help(card.isStarred ? "Unstar this card" : "Star this card")
                 }
                 Menu {
-                    Toggle("Korean first", isOn: $koreanFirst)
+                    Picker("Answer in", selection: $answerIn) {
+                        ForEach(AnswerSide.allCases) { Text($0.label).tag($0) }
+                    }
+                    Toggle("Type my answers", isOn: $typeAnswers)
                     Toggle("Speak Korean automatically", isOn: $autoSpeak)
                 } label: {
                     Image(systemName: "slider.horizontal.3")
@@ -196,6 +308,21 @@ struct StudySessionView: View {
         return queue[index]
     }
 
+    /// Whether the learner answers this card in Korean (sees the English).
+    /// "Both" alternates pseudo-randomly but stays fixed for a card at a given
+    /// position, so the face doesn't flip while it's on screen.
+    private func answersInKorean(_ card: Flashcard) -> Bool {
+        switch answerIn {
+        case .korean: return true
+        case .english: return false
+        case .both:
+            var hasher = Hasher()
+            hasher.combine(card.persistentModelID)
+            hasher.combine(index)
+            return hasher.finalize() & 1 == 0
+        }
+    }
+
     private func cardArea(_ card: Flashcard) -> some View {
         VStack(spacing: 0) {
             ProgressView(value: Double(min(reviewedCount, startCount)), total: Double(max(1, startCount)))
@@ -207,8 +334,15 @@ struct StudySessionView: View {
                 .onTapGesture { if !revealed { reveal(card) } }
             Spacer(minLength: 12)
             if revealed {
-                gradeButtons(card)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                VStack(spacing: 0) {
+                    if let result = typedResult {
+                        verdictRow(result, card: card).padding(.horizontal)
+                    }
+                    gradeButtons(card)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if typeAnswers {
+                typingArea(card)
             } else {
                 Button("Show answer") { reveal(card) }
                     .buttonStyle(.primary)
@@ -223,15 +357,16 @@ struct StudySessionView: View {
     }
 
     private func cardFace(_ card: Flashcard) -> some View {
-        let front = koreanFirst ? card.korean : card.english
-        let back = koreanFirst ? card.english : card.korean
-        let koreanVisible = koreanFirst || revealed
+        let koreanFront = !answersInKorean(card)
+        let front = koreanFront ? card.korean : card.english
+        let back = koreanFront ? card.english : card.korean
+        let koreanVisible = koreanFront || revealed
         return VStack(spacing: 18) {
             Text(front)
                 .font(.system(size: 36, weight: .semibold, design: .rounded))
                 .multilineTextAlignment(.center)
                 .minimumScaleFactor(0.5)
-            if koreanFirst && !card.reading.isEmpty && revealed {
+            if koreanFront && !card.reading.isEmpty && revealed {
                 Text(card.reading).font(.title3).foregroundStyle(.secondary)
             }
             if revealed {
@@ -262,6 +397,64 @@ struct StudySessionView: View {
         .padding(.horizontal, 20)
     }
 
+    /// Type-the-answer mode: the field and its buttons, shown before reveal.
+    private func typingArea(_ card: Flashcard) -> some View {
+        let korean = answersInKorean(card)
+        return VStack(spacing: 10) {
+            TextField(korean ? "Type the Korean…" : "Type the English…", text: $typed)
+                .softField()
+                .answerInput()
+                .focused($typingFocused)
+                .onSubmit { checkTyped(card) }
+            HStack {
+                Button("I don't know") { reveal(card) }
+                    .buttonStyle(.borderless)
+                Spacer()
+                Button("Check") { checkTyped(card) }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .tint(Theme.accent)
+                    .disabled(typed.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .padding()
+        .task(id: index) {
+            // Focusing during the card's own appearance animation is dropped.
+            try? await Task.sleep(for: .milliseconds(350))
+            typingFocused = true
+        }
+    }
+
+    private func verdictRow(_ result: AnswerChecker.Result, card: Flashcard) -> some View {
+        let (icon, color, message): (String, Color, String) = switch result.verdict {
+        case .correct: ("checkmark.circle.fill", Theme.success, "Correct!")
+        case .close: ("circle.lefthalf.filled", Theme.warning, "Almost — check the spelling")
+        case .incorrect: ("xmark.circle.fill", Theme.danger, "Not quite")
+        }
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: icon).foregroundStyle(color)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(message).font(.subheadline.weight(.semibold)).foregroundStyle(color)
+                if result.verdict != .correct {
+                    Text("You wrote: \(typed)").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .background(color.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    /// The grade a typed answer suggests (highlighted; the learner can still pick another).
+    private var suggestedGrade: ReviewGrade? {
+        switch typedResult?.verdict {
+        case .correct: return .good
+        case .close: return .hard
+        case .incorrect: return .again
+        case nil: return nil
+        }
+    }
+
     private func gradeButtons(_ card: Flashcard) -> some View {
         HStack(spacing: 8) {
             ForEach(ReviewGrade.allCases) { grade in
@@ -278,6 +471,9 @@ struct StudySessionView: View {
                 }
                 .buttonStyle(.bordered)
                 .tint(tint(for: grade))
+                .overlay(
+                    Capsule().strokeBorder(tint(for: grade), lineWidth: suggestedGrade == grade ? 2 : 0)
+                )
                 .keyboardShortcut(KeyEquivalent(Character("\(grade.rawValue + 1)")), modifiers: [])
             }
         }
@@ -323,13 +519,23 @@ struct StudySessionView: View {
     }
 
     private func reveal(_ card: Flashcard) {
+        typingFocused = false
         withAnimation(.easeOut(duration: 0.15)) { revealed = true }
-        // English-first: the Korean only becomes visible now.
-        if autoSpeak, !koreanFirst { Speaker.shared.speak(card.korean) }
+        // Answering in Korean: the Korean only becomes visible now.
+        if autoSpeak, answersInKorean(card) { Speaker.shared.speak(card.korean) }
+    }
+
+    private func checkTyped(_ card: Flashcard) {
+        guard !revealed, !typed.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        let korean = answersInKorean(card)
+        typedResult = AnswerChecker.check(typed, accepted: [korean ? card.korean : card.english],
+                                          language: korean ? .korean : .english)
+        if typedResult?.verdict == .correct { Haptics.success() }
+        reveal(card)
     }
 
     private func speakFrontIfNeeded(_ card: Flashcard) {
-        if autoSpeak, koreanFirst { Speaker.shared.speak(card.korean) }
+        if autoSpeak, !answersInKorean(card) { Speaker.shared.speak(card.korean) }
     }
 
     private func record(_ grade: ReviewGrade, _ card: Flashcard) {
@@ -347,5 +553,7 @@ struct StudySessionView: View {
             index += 1
             revealed = false
         }
+        typed = ""
+        typedResult = nil
     }
 }
