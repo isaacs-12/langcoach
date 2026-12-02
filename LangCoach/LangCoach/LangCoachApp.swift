@@ -7,7 +7,9 @@ struct LangCoachApp: App {
     @State private var coach: Coach
     @State private var googleAuth: GoogleAuth
     @State private var folderManager: NotesFolderManager
+    #if os(macOS)
     @State private var updater = UpdateChecker()
+    #endif
 
     init() {
         let schema = Schema([
@@ -32,6 +34,18 @@ struct LangCoachApp: App {
     }
 
     var body: some Scene {
+        #if os(iOS)
+        // iPhone: one window. Readers, lesson review, settings and the Korean
+        // check are pushed or presented inside it (see `ContentView`).
+        WindowGroup {
+            ContentView()
+                .environment(coach)
+                .environment(googleAuth)
+                .environment(folderManager)
+                .task { googleAuth.start(); folderManager.start() }
+        }
+        .modelContainer(container)
+        #else
         WindowGroup {
             ContentView()
                 .environment(coach)
@@ -93,8 +107,11 @@ struct LangCoachApp: App {
                 .environment(coach)
                 .environment(googleAuth)
         }
+        #endif
     }
 }
+
+#if os(macOS)
 
 /// The standard macOS About panel, with a small credits blurb. Version and
 /// copyright come from the bundle (MARKETING_VERSION /
@@ -113,10 +130,10 @@ enum AboutPanel {
             ]
         )
         credits.append(NSAttributedString(
-            string: "github.com/\(UpdateChecker.repo)",
+            string: "github.com/\(AppInfo.repo)",
             attributes: [
                 .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
-                .link: URL(string: "https://github.com/\(UpdateChecker.repo)")!,
+                .link: URL(string: "https://github.com/\(AppInfo.repo)")!,
                 .paragraphStyle: paragraph,
             ]
         ))
@@ -124,3 +141,4 @@ enum AboutPanel {
         NSApplication.shared.orderFrontStandardAboutPanel(options: [.credits: credits])
     }
 }
+#endif

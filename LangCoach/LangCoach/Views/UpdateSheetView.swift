@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 /// Sheet shown when a newer release is available (or while a user-initiated
@@ -102,3 +103,4 @@ struct UpdateSheetView: View {
         }
     }
 }
+#endif

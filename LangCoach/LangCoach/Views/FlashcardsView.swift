@@ -13,15 +13,32 @@ struct FlashcardsView: View {
 
     @State private var selection: DeckSelection? = .all
     @State private var studying: StudyRequest?
-    @State private var addingCard = false
+    /// The deck a new card is being added to; drives the editor sheet.
     @State private var addCardDeck: Deck?
     @State private var creatingDeck = false
     @State private var newDeckName = ""
+    #if os(iOS)
+    @State private var path: [DeckSelection] = []
+    #endif
 
     /// Every card across every deck — the pool for cross-set study.
     private var allCards: [Flashcard] { decks.flatMap(\.cards) }
 
     var body: some View {
+        #if os(macOS)
+        flashcards
+        #else
+        NavigationStack(path: $path) {
+            flashcards
+                .navigationDestination(for: DeckSelection.self) { selection in
+                    detail(for: selection)
+                        .navigationBarTitleDisplayMode(.inline)
+                }
+        }
+        #endif
+    }
+
+    private var flashcards: some View {
         Group {
             if decks.isEmpty {
                 CalloutView(
@@ -32,12 +49,16 @@ struct FlashcardsView: View {
                     action: { creatingDeck = true }
                 )
             } else {
+                #if os(macOS)
                 HSplitView {
                     deckList
                         .frame(minWidth: 220, idealWidth: 260, maxWidth: 320)
                     deckDetail
                         .frame(minWidth: 380, maxWidth: .infinity)
                 }
+                #else
+                deckList
+                #endif
             }
         }
         .navigationTitle("Flashcards")
@@ -51,10 +72,10 @@ struct FlashcardsView: View {
         .sheet(item: $studying) { request in
             StudySessionView(title: request.title, cards: request.cards)
         }
-        .sheet(isPresented: $addingCard) {
-            if let deck = addCardDeck {
-                CardEditorView(deck: deck)
-            }
+        // Item-driven so the sheet always gets the deck it was opened for (a
+        // Bool flag read a stale nil deck on iPhone, where the deck screen is pushed).
+        .sheet(item: $addCardDeck) { deck in
+            CardEditorView(deck: deck)
         }
         .alert("New deck", isPresented: $creatingDeck) {
             TextField("Deck name", text: $newDeckName)
@@ -64,8 +85,27 @@ struct FlashcardsView: View {
     }
 
     private var deckList: some View {
-        List(selection: $selection) {
-            Section {
+        #if os(macOS)
+        List(selection: $selection) { deckRows }
+        #else
+        List { deckRows }
+        #endif
+    }
+
+    /// A deck-list row: selectable in the Mac sidebar, a push link on iPhone.
+    @ViewBuilder
+    private func row<Content: View>(_ value: DeckSelection, @ViewBuilder _ content: () -> Content) -> some View {
+        #if os(macOS)
+        content().tag(value)
+        #else
+        NavigationLink(value: value) { content() }
+        #endif
+    }
+
+    @ViewBuilder
+    private var deckRows: some View {
+        Section {
+            row(.all) {
                 HStack {
                     Label("All Decks", systemImage: "square.stack.3d.up")
                         .font(.body.weight(.medium))
@@ -78,10 +118,11 @@ struct FlashcardsView: View {
                     }
                 }
                 .padding(.vertical, 3)
-                .tag(DeckSelection.all)
             }
-            Section("Decks") {
-                ForEach(decks) { deck in
+        }
+        Section("Decks") {
+            ForEach(decks) { deck in
+                row(.deck(deck)) {
                     HStack(spacing: 10) {
                         Image(systemName: "rectangle.stack.fill")
                             .font(.system(size: 15))
@@ -101,11 +142,10 @@ struct FlashcardsView: View {
                         }
                     }
                     .padding(.vertical, 3)
-                    .tag(DeckSelection.deck(deck))
-                    .contextMenu {
-                        Button(role: .destructive) { delete(deck) } label: {
-                            Label("Delete deck", systemImage: "trash")
-                        }
+                }
+                .contextMenu {
+                    Button(role: .destructive) { delete(deck) } label: {
+                        Label("Delete deck", systemImage: "trash")
                     }
                 }
             }
@@ -114,13 +154,18 @@ struct FlashcardsView: View {
 
     @ViewBuilder
     private var deckDetail: some View {
+        detail(for: selection ?? .all)
+    }
+
+    @ViewBuilder
+    private func detail(for selection: DeckSelection) -> some View {
         switch selection {
-        case .all, .none:
+        case .all:
             AllDecksDetailView(cards: allCards, onStudy: { studying = $0 })
         case .deck(let deck):
             DeckDetailView(deck: deck,
                            onStudy: { studying = $0 },
-                           onAddCard: { addCardDeck = deck; addingCard = true })
+                           onAddCard: { addCardDeck = deck })
         }
     }
 
@@ -131,11 +176,17 @@ struct FlashcardsView: View {
         context.insert(deck)
         try? context.save()
         selection = .deck(deck)
+        #if os(iOS)
+        path = [.deck(deck)]
+        #endif
         newDeckName = ""
     }
 
     private func delete(_ deck: Deck) {
         if selection == .deck(deck) { selection = .all }
+        #if os(iOS)
+        path.removeAll { $0 == .deck(deck) }
+        #endif
         context.delete(deck)
         try? context.save()
     }
@@ -171,6 +222,7 @@ private struct AllDecksDetailView: View {
                             showSetup = false
                             onStudy(request)
                         }
+                        .studySetupPresentation()
                     }
                 }
                 HStack(spacing: 10) {
@@ -219,6 +271,7 @@ private struct DeckDetailView: View {
                                 showSetup = false
                                 onStudy(request)
                             }
+                            .studySetupPresentation()
                         }
                 }
                 HStack(spacing: 10) {

@@ -1,15 +1,24 @@
 import Foundation
 import Network
 import CryptoKit
-import AppKit
+#if os(iOS)
+import AuthenticationServices
+import UIKit
+#endif
 
 /// "Sign in with OpenRouter": OAuth PKCE that hands the app a user-owned API key,
 /// so non-technical users never copy or paste a key.
 ///
 /// OpenRouter documents only `http://localhost:<port>` callbacks (not custom URL
-/// schemes), so this opens the sign-in page in the user's browser and catches the
-/// redirect on a short-lived loopback listener (RFC 8252 §7.3). The listener only
-/// accepts local connections and closes as soon as the code arrives.
+/// schemes), so the redirect is caught on a short-lived loopback listener
+/// (RFC 8252 §7.3) that only accepts local connections and closes as soon as the
+/// code arrives.
+///
+/// On the Mac the sign-in page opens in the user's browser. On iPhone, Safari in
+/// the foreground would suspend the app (and its listener), so the page opens in
+/// an `ASWebAuthenticationSession` sheet instead: the app stays in the
+/// foreground underneath, the sheet's browser loads the localhost redirect from
+/// the listener, and the sheet is closed once the code arrives.
 enum OpenRouterAuth {
     enum AuthError: LocalizedError {
         case cancelled, timedOut, noCode, listenerFailed(String)
@@ -30,7 +39,12 @@ enum OpenRouterAuth {
     @MainActor private(set) static var pendingSignInURL: URL?
 
     @MainActor static func reopenSignInPage() {
-        if let url = pendingSignInURL { NSWorkspace.shared.open(url) }
+        guard let url = pendingSignInURL else { return }
+        #if os(macOS)
+        Platform.openExternally(url)
+        #else
+        SignInSheet.shared.present(url, onClose: SignInSheet.shared.onClose)
+        #endif
     }
 
     /// Runs the full flow and returns the new API key. The generous timeout
@@ -50,7 +64,12 @@ enum OpenRouterAuth {
         let url = components.url!
         await MainActor.run {
             pendingSignInURL = url
-            _ = NSWorkspace.shared.open(url)
+            #if os(macOS)
+            Platform.openExternally(url)
+            #else
+            // Closing the sheet cancels sign-in, as is usual on iPhone.
+            SignInSheet.shared.present(url, onClose: { receiver.cancel() })
+            #endif
         }
 
         do {
@@ -59,12 +78,19 @@ enum OpenRouterAuth {
             } onCancel: {
                 receiver.cancel()
             }
-            await MainActor.run { pendingSignInURL = nil }
+            await MainActor.run { finishPresentation() }
             return try await exchange(code: code, verifier: verifier)
         } catch {
-            await MainActor.run { pendingSignInURL = nil }
+            await MainActor.run { finishPresentation() }
             throw error
         }
+    }
+
+    @MainActor private static func finishPresentation() {
+        pendingSignInURL = nil
+        #if os(iOS)
+        SignInSheet.shared.dismiss()
+        #endif
     }
 
     private struct KeyResponse: Decodable { let key: String }
@@ -86,6 +112,61 @@ enum OpenRouterAuth {
         return key
     }
 }
+
+#if os(iOS)
+/// Presents the OpenRouter sign-in page in an in-app browser sheet. Its callback
+/// scheme never matches (the redirect goes to the loopback listener), so the
+/// sheet stays up until the code arrives and `dismiss()` closes it, or the user
+/// closes it themselves.
+@MainActor
+private final class SignInSheet: NSObject, ASWebAuthenticationPresentationContextProviding {
+    static let shared = SignInSheet()
+
+    private var session: ASWebAuthenticationSession?
+    private var anchor: UIWindow?
+    private(set) var onClose: () -> Void = {}
+
+    func present(_ url: URL, onClose: @escaping () -> Void) {
+        dismiss()
+        self.onClose = onClose
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+        guard let window = scene?.keyWindow ?? scene?.windows.first else {
+            onClose()
+            return
+        }
+        anchor = window
+        let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "langcoach") { [weak self] _, _ in
+            // The sheet ended on its own (the user closed it, or it failed): stop
+            // waiting. `dismiss()` clears `session` first, so ours doesn't land here.
+            Task { @MainActor in
+                guard let self, self.session != nil else { return }
+                self.session = nil
+                self.onClose()
+            }
+        }
+        session.presentationContextProvider = self
+        // Share Safari's cookies so a returning user is already signed in.
+        session.prefersEphemeralWebBrowserSession = false
+        self.session = session
+        if !session.start() {
+            self.session = nil
+            onClose()
+        }
+    }
+
+    func dismiss() {
+        guard let session else { return }
+        self.session = nil
+        session.cancel()
+    }
+
+    nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        // `present` only starts a session once it has found a window.
+        MainActor.assumeIsolated { anchor! }
+    }
+}
+#endif
 
 enum PKCE {
     static func makeVerifier() -> String {
@@ -117,7 +198,14 @@ private final class LoopbackReceiver: @unchecked Sendable {
     /// Starts listening on a random local port and returns it.
     func start() async throws -> UInt16 {
         let params = NWParameters.tcp
+        // The iOS Simulator can't apply the local-only policy (no NECP: the
+        // listener resets every connection), so it's lifted there; real devices
+        // and the Mac keep it.
+        #if targetEnvironment(simulator)
+        params.acceptLocalOnly = false
+        #else
         params.acceptLocalOnly = true
+        #endif
         let listener: NWListener
         do {
             listener = try NWListener(using: params, on: .any)

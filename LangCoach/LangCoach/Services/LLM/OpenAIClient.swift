@@ -14,7 +14,7 @@ struct OpenAIClient: LLMClient {
             model: model,
             endpoint: URL(string: "https://openrouter.ai/api/v1/chat/completions")!,
             // Attribution headers OpenRouter uses to name the app on its dashboard.
-            extraHeaders: ["HTTP-Referer": "https://github.com/\(UpdateChecker.repo)", "X-Title": "Lang Coach"]
+            extraHeaders: ["HTTP-Referer": "https://github.com/\(AppInfo.repo)", "X-Title": "Lang Coach"]
         )
     }
 

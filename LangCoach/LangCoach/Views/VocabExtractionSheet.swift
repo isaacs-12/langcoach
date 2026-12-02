@@ -28,7 +28,7 @@ struct VocabExtractionSheet: View {
             Divider()
             footer
         }
-        .frame(width: 560, height: 560)
+        .macFrame(width: 560, height: 560)
         .onAppear {
             newDeckName = document.title
             if phase == .idle { extract() }
@@ -88,7 +88,7 @@ struct VocabExtractionSheet: View {
                     let target = !allSelected
                     for i in items.indices { items[i].selected = target }
                 }
-                .buttonStyle(.link)
+                .linkButtonStyle()
             }
             .padding(.horizontal).padding(.vertical, 8)
 
@@ -97,7 +97,7 @@ struct VocabExtractionSheet: View {
                     HStack(alignment: .top, spacing: 12) {
                         Toggle("", isOn: $item.selected)
                             .labelsHidden()
-                            .toggleStyle(.checkbox)
+                            .checkboxToggleStyle()
                         VStack(alignment: .leading, spacing: 2) {
                             HStack {
                                 Text(item.vocab.korean).font(.body.weight(.semibold))
@@ -121,38 +121,60 @@ struct VocabExtractionSheet: View {
     }
 
     private var footer: some View {
+        #if os(macOS)
         HStack {
-            if phase == .review && !items.isEmpty {
-                Picker("Save to", selection: $deckChoice) {
-                    Text("New deck").tag(DeckChoice.new)
-                    Text("Existing").tag(DeckChoice.existing)
-                        .disabled(decks.isEmpty)
-                }
-                .pickerStyle(.segmented)
-                .fixedSize()
-
-                if deckChoice == .new {
-                    TextField("Deck name", text: $newDeckName)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 180)
-                } else {
-                    Picker("", selection: $existingDeck) {
-                        Text("Choose…").tag(Optional<Deck>.none)
-                        ForEach(decks) { d in Text(d.name).tag(Optional(d)) }
-                    }
-                    .labelsHidden()
-                    .frame(maxWidth: 180)
-                }
-            }
+            deckControls
             Spacer()
-            Button("Cancel") { dismiss() }
-            Button("Save \(selectedCount) card\(selectedCount == 1 ? "" : "s")") {
-                save()
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(!canSave)
+            footerButtons
         }
         .padding()
+        #else
+        // iPhone: deck choice on its own row above the buttons.
+        VStack(spacing: 12) {
+            HStack { deckControls }
+            HStack {
+                Spacer()
+                footerButtons
+            }
+        }
+        .padding()
+        #endif
+    }
+
+    @ViewBuilder
+    private var deckControls: some View {
+        if phase == .review && !items.isEmpty {
+            Picker("Save to", selection: $deckChoice) {
+                Text("New deck").tag(DeckChoice.new)
+                Text("Existing").tag(DeckChoice.existing)
+                    .disabled(decks.isEmpty)
+            }
+            .pickerStyle(.segmented)
+            .fixedSize()
+
+            if deckChoice == .new {
+                TextField("Deck name", text: $newDeckName)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 180)
+            } else {
+                Picker("", selection: $existingDeck) {
+                    Text("Choose…").tag(Optional<Deck>.none)
+                    ForEach(decks) { d in Text(d.name).tag(Optional(d)) }
+                }
+                .labelsHidden()
+                .frame(maxWidth: 180)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var footerButtons: some View {
+        Button("Cancel") { dismiss() }
+        Button("Save \(selectedCount) card\(selectedCount == 1 ? "" : "s")") {
+            save()
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(!canSave)
     }
 
     // MARK: - Derived

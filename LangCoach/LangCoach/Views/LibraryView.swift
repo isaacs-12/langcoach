@@ -2,9 +2,20 @@ import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
 
+/// Screens pushed from the Library on iPhone, where the Mac opens windows.
+enum LibraryRoute: Hashable {
+    case note(PersistentIdentifier)
+    case reader(PersistentIdentifier)
+    case review(PersistentIdentifier)
+}
+
 struct LibraryView: View {
     @Environment(\.modelContext) private var context
+    #if os(macOS)
     @Environment(\.openWindow) private var openWindow
+    #else
+    @State private var path: [LibraryRoute] = []
+    #endif
     @Environment(Coach.self) private var coach
     @Environment(GoogleAuth.self) private var googleAuth
     @Environment(NotesFolderManager.self) private var folderManager
@@ -46,8 +57,22 @@ struct LibraryView: View {
     }
 
     var body: some View {
+        #if os(macOS)
+        library
+        #else
+        NavigationStack(path: $path) {
+            library
+                .navigationDestination(for: LibraryRoute.self) { route in
+                    destination(route)
+                }
+        }
+        #endif
+    }
+
+    private var library: some View {
         Group {
             if documents.isEmpty && folders.isEmpty {
+                #if os(macOS)
                 CalloutView(
                     systemImage: "tray.and.arrow.down.fill",
                     title: "Import your class notes",
@@ -57,13 +82,28 @@ struct LibraryView: View {
                     secondaryActionTitle: "Or link a notes folder…",
                     secondaryAction: { pick(.folder) }
                 )
+                #else
+                // Notes don't sync between devices: on iPhone they come in from
+                // the Files app (iCloud Drive, Google Drive, Downloads…).
+                CalloutView(
+                    systemImage: "tray.and.arrow.down.fill",
+                    title: "Import your class notes",
+                    message: "In Google Docs, tap ⋯ › Share & export › Save as Word (.docx), or send a copy as PDF, and save it to Files. Then import it here. Notes are stored on this iPhone so you can study offline.",
+                    actionTitle: "Import notes…",
+                    action: { pick(.files) }
+                )
+                #endif
             } else {
+                #if os(macOS)
                 HSplitView {
                     docList
                         .frame(minWidth: 240, idealWidth: 280, maxWidth: 360)
                     docDetail
                         .frame(minWidth: 360, maxWidth: .infinity)
                 }
+                #else
+                docList
+                #endif
             }
         }
         .navigationTitle("Library")
@@ -73,9 +113,13 @@ struct LibraryView: View {
                     sortMenu
                 }
             }
+            #if os(macOS)
+            // Linking a folder keeps notes in sync on the Mac. iPhone imports
+            // from Files instead (no cross-device sync yet).
             ToolbarItem(placement: .primaryAction) {
                 folderMenu
             }
+            #endif
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     createFolder(parent: nil)
@@ -247,7 +291,17 @@ struct LibraryView: View {
     }
 
     private var docList: some View {
-        List(selection: $selection) {
+        #if os(macOS)
+        List(selection: $selection) { docListRows }
+        #else
+        // No multi-select on iPhone: rows push the note; long-press for actions.
+        List { docListRows }
+        #endif
+    }
+
+    @ViewBuilder
+    private var docListRows: some View {
+        Group {
             // Top-level drop zone: drag a note or folder here to move it out of
             // any folder. Doubles as a header anchoring the tree.
             HStack(spacing: 6) {
@@ -261,12 +315,14 @@ struct LibraryView: View {
             .padding(.vertical, 2)
             .padding(.horizontal, 4)
             .background(rootDropTargeted ? Theme.accent.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 6))
+            #if os(macOS)
             .onDrop(of: [.text], isTargeted: $rootDropTargeted) { _ in
                 guard !drag.items.isEmpty else { return false }
                 moveItems(drag.items, to: nil, context: context)
                 drag.items = []
                 return true
             }
+            #endif
 
             ForEach(rootFolders) { folder in
                 FolderRow(
@@ -285,6 +341,75 @@ struct LibraryView: View {
                             onOpen: openNote)
             }
         }
+    }
+
+    #if os(iOS)
+    @ViewBuilder
+    private func destination(_ route: LibraryRoute) -> some View {
+        switch route {
+        case .note(let id):
+            if let doc = context.model(for: id) as? StudyDocument {
+                noteScreen(doc)
+            } else {
+                CalloutView(systemImage: "doc.questionmark", title: "Note unavailable",
+                            message: "This note may have been deleted from your library.")
+            }
+        case .reader(let id):
+            NoteReaderView(documentID: id)
+        case .review(let id):
+            TargetedReviewView(documentID: id)
+        }
+    }
+
+    /// iPhone note screen: actions, study memory, then the note text. The full
+    /// formatted note opens in the reader.
+    private func noteScreen(_ doc: StudyDocument) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                PaneHeader(systemImage: "doc.text.fill", title: doc.title, subtitle: doc.sourceFilename) {
+                    noteActions(doc)
+                }
+                .padding()
+                Divider()
+                memorySection(for: doc)
+                Text(doc.text)
+                    .font(.body)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+            }
+        }
+        .navigationTitle(doc.title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+    #endif
+
+    @ViewBuilder
+    private func noteActions(_ doc: StudyDocument) -> some View {
+        Button {
+            openNote(doc)
+        } label: {
+            Label("Open", systemImage: "arrow.up.forward.square")
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.large)
+        .help("Open this note in its own reader window")
+        Button {
+            openReview(doc)
+        } label: {
+            Label("Review lesson", systemImage: "graduationcap")
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.large)
+        .help("Practice conversation and translation focused on this lesson")
+        Button {
+            extracting = doc
+        } label: {
+            Label("Extract vocab", systemImage: "sparkles")
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.large)
+        .tint(Theme.accent)
     }
 
     /// The note shown in the detail pane: the single selected note, or the
@@ -308,30 +433,7 @@ struct LibraryView: View {
                 PaneHeader(systemImage: "doc.text.fill",
                            title: doc.title,
                            subtitle: doc.sourceFilename) {
-                    Button {
-                        openNote(doc)
-                    } label: {
-                        Label("Open", systemImage: "arrow.up.forward.square")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
-                    .help("Open this note in its own reader window")
-                    Button {
-                        openWindow(id: "lesson-review", value: doc.persistentModelID)
-                    } label: {
-                        Label("Review lesson", systemImage: "graduationcap")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
-                    .help("Practice conversation and translation focused on this lesson")
-                    Button {
-                        extracting = doc
-                    } label: {
-                        Label("Extract vocab", systemImage: "sparkles")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .tint(Theme.accent)
+                    noteActions(doc)
                 }
                 .padding()
                 Divider()
@@ -498,6 +600,10 @@ struct LibraryView: View {
             }
         }
         try? context.save()
+        #if os(iOS)
+        // Show a single freshly imported note right away.
+        if imported.count == 1, let doc = imported.first { path = [.note(doc.persistentModelID)] }
+        #endif
         // Distill each new note into a compact study memory in the background.
         if coach.isReady {
             for doc in imported { distill(doc) }
@@ -552,7 +658,20 @@ struct LibraryView: View {
 
     /// Open a note in its own standalone reader window (see the `note-reader`
     /// `WindowGroup` in `LangCoachApp`). Re-opening the same note reuses its window.
+    /// On iPhone the reader is pushed instead.
     private func openNote(_ doc: StudyDocument) {
+        #if os(macOS)
         openWindow(id: "note-reader", value: doc.persistentModelID)
+        #else
+        path.append(.reader(doc.persistentModelID))
+        #endif
+    }
+
+    private func openReview(_ doc: StudyDocument) {
+        #if os(macOS)
+        openWindow(id: "lesson-review", value: doc.persistentModelID)
+        #else
+        path.append(.review(doc.persistentModelID))
+        #endif
     }
 }

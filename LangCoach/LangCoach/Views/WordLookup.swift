@@ -1,6 +1,5 @@
 import SwiftUI
 import SwiftData
-import AppKit
 
 /// The state of a single word's dictionary lookup.
 enum LookupState {
@@ -70,8 +69,16 @@ struct TappableKoreanText: View {
                 wordView(token, index)
             }
         }
+        #if os(macOS)
         .help("Double-click a word to see its dictionary form and meaning")
+        #endif
     }
+
+    #if os(macOS)
+    private static let lookupTapCount = 2
+    #else
+    private static let lookupTapCount = 1
+    #endif
 
     @ViewBuilder
     private func wordView(_ token: String, _ index: Int) -> some View {
@@ -86,6 +93,7 @@ struct TappableKoreanText: View {
                 in: RoundedRectangle(cornerRadius: 5, style: .continuous)
             )
             .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            #if os(macOS)
             .onHover { inside in
                 guard interactive else { return }
                 if inside {
@@ -96,7 +104,10 @@ struct TappableKoreanText: View {
                     NSCursor.arrow.set()
                 }
             }
-            .onTapGesture(count: 2) {
+            #endif
+            // Double-click on the Mac (single click stays free for selection);
+            // a single tap on iPhone, where there's no hover to hint at it.
+            .onTapGesture(count: Self.lookupTapCount) {
                 guard interactive else { return }
                 openIndex = index
                 lookUp(clean, at: index)
@@ -112,6 +123,8 @@ struct TappableKoreanText: View {
                         savedIndices.insert(index)
                     }
                 )
+                // Keep it a bubble on iPhone instead of a full sheet.
+                .presentationCompactAdaptation(.popover)
             }
             .contextMenu {
                 Button("Copy") { copy(token) }
@@ -142,8 +155,7 @@ struct TappableKoreanText: View {
     }
 
     private func copy(_ s: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(s, forType: .string)
+        Platform.copyToClipboard(s)
     }
 
     /// Saves a looked-up word as a flashcard in today's practice deck, creating

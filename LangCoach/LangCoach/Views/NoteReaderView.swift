@@ -37,19 +37,30 @@ struct NoteReaderView: View {
                 )
             }
         }
-        .frame(minWidth: 520, minHeight: 420)
+        .macFrame(minWidth: 520, minHeight: 420)
     }
 
     @ViewBuilder
     private func reader(_ doc: StudyDocument) -> some View {
         Group {
             if showMemory, doc.hasMemory {
+                #if os(macOS)
                 // A draggable divider lets the reader trade space between the
                 // study memory and the note itself.
                 VSplitView {
                     memoryBanner(doc)
                     body(doc)
                 }
+                #else
+                // No split view on iPhone: a short, scrollable memory panel on
+                // top (hide it from the toolbar for more room).
+                VStack(spacing: 0) {
+                    memoryBanner(doc)
+                        .frame(maxHeight: 220)
+                    Divider()
+                    body(doc)
+                }
+                #endif
             } else {
                 body(doc)
             }
@@ -120,7 +131,7 @@ struct NoteReaderView: View {
                     .padding(28)
             }
             .frame(minHeight: 160, maxHeight: .infinity)
-            .background(Color(nsColor: .textBackgroundColor))
+            .background(Theme.paper)
         }
     }
 

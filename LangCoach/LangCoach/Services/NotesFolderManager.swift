@@ -26,12 +26,23 @@ final class NotesFolderManager {
     var folderName: String? { folderURL?.lastPathComponent }
     var isLinked: Bool { folderURL != nil }
 
+    #if os(macOS)
     private var watcher: FolderWatcher? = nil
+    #endif
     /// URL whose security scope is currently held open, so we can release it.
     private var accessedURL: URL? = nil
     private var didStart = false
 
     private static let bookmarkKey = "notesFolderBookmark"
+
+    // iOS bookmarks to picked folders are implicitly security-scoped.
+    #if os(macOS)
+    private static let bookmarkOptions: URL.BookmarkCreationOptions = .withSecurityScope
+    private static let resolveOptions: URL.BookmarkResolutionOptions = .withSecurityScope
+    #else
+    private static let bookmarkOptions: URL.BookmarkCreationOptions = []
+    private static let resolveOptions: URL.BookmarkResolutionOptions = []
+    #endif
 
     nonisolated init(container: ModelContainer, coach: Coach, googleAuth: GoogleAuth) {
         self.container = container
@@ -54,7 +65,7 @@ final class NotesFolderManager {
     /// Link `url` as the notes folder: persist a bookmark, begin watching, sync.
     func chooseFolder(_ url: URL) {
         guard let bookmark = try? url.bookmarkData(
-            options: .withSecurityScope,
+            options: Self.bookmarkOptions,
             includingResourceValuesForKeys: nil,
             relativeTo: nil
         ) else { return }
@@ -64,8 +75,10 @@ final class NotesFolderManager {
 
     /// Stop watching and forget the folder. Already-imported notes are kept.
     func unlink() {
+        #if os(macOS)
         watcher?.stop()
         watcher = nil
+        #endif
         releaseAccess()
         folderURL = nil
         UserDefaults.standard.removeObject(forKey: Self.bookmarkKey)
@@ -76,12 +89,12 @@ final class NotesFolderManager {
         var stale = false
         guard let url = try? URL(
             resolvingBookmarkData: bookmark,
-            options: .withSecurityScope,
+            options: Self.resolveOptions,
             relativeTo: nil,
             bookmarkDataIsStale: &stale
         ) else { return }
         // Re-save a refreshed bookmark if the old one went stale.
-        if stale, let fresh = try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil) {
+        if stale, let fresh = try? url.bookmarkData(options: Self.bookmarkOptions, includingResourceValuesForKeys: nil, relativeTo: nil) {
             UserDefaults.standard.set(fresh, forKey: Self.bookmarkKey)
         }
         activate(url)
@@ -94,12 +107,15 @@ final class NotesFolderManager {
         accessedURL = url
         folderURL = url
 
+        // Live updates via FSEvents are Mac-only; iPhone syncs on launch.
+        #if os(macOS)
         watcher?.stop()
         let watcher = FolderWatcher(url: url) { [weak self] in
             Task { @MainActor in await self?.sync() }
         }
         watcher.start()
         self.watcher = watcher
+        #endif
 
         Task { await sync() }
     }

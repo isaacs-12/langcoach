@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Lang Coach is a **local-first macOS (SwiftUI) Korean study app**. Class notes are imported and stored on-device; the only network calls are AI requests to a user-chosen LLM provider. The Xcode project lives in the nested `LangCoach/` directory (so the project file is `LangCoach/LangCoach.xcodeproj`).
+Lang Coach is a **local-first SwiftUI Korean study app for macOS and iPhone**. Class notes are imported and stored on-device; the only network calls are AI requests to a user-chosen LLM provider. The Xcode project lives in the nested `LangCoach/` directory (so the project file is `LangCoach/LangCoach.xcodeproj`). It has two app targets that compile the same `LangCoach/LangCoach/` folder (a synchronized group): **`LangCoach`** (macOS 14+, the released app) and **`LangCoach iOS`** (iPhone, iOS 26+).
 
 ## Build & run
 
@@ -16,7 +16,13 @@ cd LangCoach && xcodebuild -project LangCoach.xcodeproj -scheme LangCoach \
 
 # Run the built app
 open ~/Library/Developer/Xcode/DerivedData/LangCoach-*/Build/Products/Debug/LangCoach.app
+
+# iPhone target, for a simulator (Xcode 26+)
+cd LangCoach && xcodebuild -project LangCoach.xcodeproj -scheme "LangCoach iOS" \
+  -configuration Debug -destination 'platform=iOS Simulator,name=iPhone 17' build
 ```
+
+**Platform split.** Shared code uses `#if os(macOS)` / `#if os(iOS)` only around AppKit/UIKit-only APIs; small shims live in [Platform.swift](LangCoach/LangCoach/Services/Platform.swift) (`Platform.copyToClipboard`, `.openExternally`, `.deviceName`, `macFrame(...)`, `linkButtonStyle()`, `checkboxToggleStyle()`, `openAppSettings`). Mac-only: the extra `WindowGroup`s (note reader, lesson review, Korean check), the `Settings` scene, the About panel, in-app updates (`UpdateChecker`/`UpdateSheetView`), FSEvents folder watching, and drag-and-drop filing. On iPhone `ContentView` is a `TabView` (Library, Flashcards, Conversation, Translate, Settings); readers, lesson review and the Korean check are pushed in `NavigationStack`s instead of opened as windows (`LibraryRoute`, `SettingsRoute`). `.docx` import on iPhone goes through [DocxReader.swift](LangCoach/LangCoach/Services/DocxReader.swift) (iOS has no Word importer in `NSAttributedString`); `.doc` isn't supported there. Linking a notes folder is Mac-only for now; iPhone imports from the Files app.
 
 There is **no test target** and no linter configured — verification is by building and running the app.
 
@@ -35,7 +41,7 @@ There is **no test target** and no linter configured — verification is by buil
 
 When adding an LLM-backed feature, deliberately choose `complete` vs `quickComplete` based on whether output quality or cost dominates. Per-provider defaults (`defaultModel`, `defaultQuickModel`, `suggestedModels`) live in `LLMProviderKind` ([LLMProvider.swift](LangCoach/LangCoach/Services/LLM/LLMProvider.swift)).
 
-**Provider abstraction.** All vendors implement the `LLMClient` protocol (`send(system:messages:)`). `Coach.makeClient(model:)` switches on `LLMProviderKind` to build `GeminiClient` / `ClaudeClient` / `OpenAIClient` (OpenRouter reuses `OpenAIClient.openRouter`, same protocol) / `AppleOnDeviceClient`. The `.apple` provider needs no key (`needsKey`); readiness is `Coach.isReady`, which checks Apple Intelligence availability for `.apple` and a stored key otherwise. `AppleOnDeviceClient` is gated by `#if canImport(FoundationModels)` + `@available(macOS 26)` (deployment target stays macOS 14) and trims input to the model's ~4k-token window via `AppleOnDevice.fit`. To add a provider: add a case to `LLMProviderKind` (with display name, default models, key URL, keychain account) and a client conforming to `LLMClient`. Shared HTTP status validation is `HTTPHelper.validate` (defined at the bottom of [OpenAIClient.swift](LangCoach/LangCoach/Services/LLM/OpenAIClient.swift)).
+**Provider abstraction.** All vendors implement the `LLMClient` protocol (`send(system:messages:)`). `Coach.makeClient(model:)` switches on `LLMProviderKind` to build `GeminiClient` / `ClaudeClient` / `OpenAIClient` (OpenRouter reuses `OpenAIClient.openRouter`, same protocol) / `AppleOnDeviceClient`. The `.apple` provider needs no key (`needsKey`); readiness is `Coach.isReady`, which checks Apple Intelligence availability for `.apple` and a stored key otherwise. `AppleOnDeviceClient` is gated by `#if canImport(FoundationModels)` + `@available(macOS 26, iOS 26)` (Mac deployment target stays macOS 14; iPhone needs a 15 Pro or newer) and trims input to the model's ~4k-token window via `AppleOnDevice.fit`. To add a provider: add a case to `LLMProviderKind` (with display name, default models, key URL, keychain account) and a client conforming to `LLMClient`. Shared HTTP status validation is `HTTPHelper.validate` (defined at the bottom of [OpenAIClient.swift](LangCoach/LangCoach/Services/LLM/OpenAIClient.swift)).
 
 **Structured LLM output is text-parsed, not function-called.** High-level `Coach` methods ask the model for raw JSON (no markdown fences), then `Coach.stripFences` + `JSONDecoder`/`JSONSerialization` parse it (see `decodeVocab`, `decodeFeedback`, and `ConversationReply.parse` in [ConversationView.swift](LangCoach/LangCoach/Views/ConversationView.swift)). Parsers are written to degrade gracefully (e.g. fall back to treating the whole response as the reply). Match this pattern for new structured calls rather than introducing tool/function calling.
 
@@ -46,7 +52,9 @@ When adding an LLM-backed feature, deliberately choose `complete` vs `quickCompl
 - **Keychain** ([Keychain.swift](LangCoach/LangCoach/Services/Keychain.swift)) — API keys only, one per provider (`keychainAccount`). Keys never touch UserDefaults or SwiftData.
 - **UserDefaults** — non-secret settings (`providerKind`, `model`, `quickModel`).
 
-**App is sandboxed.** Entitlements allow outbound network + user-selected read-write file access (read-write is required by the self-update install flow) + network server (only for the short-lived localhost listener that catches the OpenRouter OAuth redirect in [OpenRouterAuth.swift](LangCoach/LangCoach/Services/LLM/OpenRouterAuth.swift); OpenRouter doesn't document custom-scheme callbacks). File import (`DocumentImporter`, supports txt/md/pdf/rtf/docx/doc/html) must run inside a `startAccessingSecurityScopedResource()` block — see `handleImport` in LibraryView.
+All three are **per device and never synced** — by design, so an iPhone can use the on-device model while the Mac uses a cloud provider. Don't add iCloud/`kSecAttrSynchronizable`.
+
+**App is sandboxed.** Entitlements allow outbound network + user-selected read-write file access (read-write is required by the self-update install flow) + network server (only for the short-lived localhost listener that catches the OpenRouter OAuth redirect in [OpenRouterAuth.swift](LangCoach/LangCoach/Services/LLM/OpenRouterAuth.swift); OpenRouter doesn't document custom-scheme callbacks). On iPhone the same listener is used, but the sign-in page opens in an `ASWebAuthenticationSession` sheet so the app stays in the foreground; the iOS Simulator can't enforce `acceptLocalOnly`, so it's lifted there only. File import (`DocumentImporter`, supports txt/md/pdf/rtf/docx/doc/html) must run inside a `startAccessingSecurityScopedResource()` block — see `handleImport` in LibraryView.
 
 **Flashcards use SM-2 spaced repetition** ([SRS.swift](LangCoach/LangCoach/Services/SRS.swift)), an Anki-style four-button (`again/hard/good/easy`) scheduler that mutates a `Flashcard`'s interval/ease/due date in place.
 
@@ -54,7 +62,7 @@ When adding an LLM-backed feature, deliberately choose `complete` vs `quickCompl
 
 ## Conventions
 
-- The four main sections are an `AppSection` enum driving a `NavigationSplitView` in [ContentView.swift](LangCoach/LangCoach/Views/ContentView.swift): Library, Flashcards, Conversation, Translate.
+- The four main sections are an `AppSection` enum driving a `NavigationSplitView` (Mac) or `TabView` (iPhone) in [ContentView.swift](LangCoach/LangCoach/Views/ContentView.swift): Library, Flashcards, Conversation, Translate.
 - Conversation practice is **text/messaging-based** ("texting"), not speech — there is no audio/TTS code, and prompts/labels intentionally frame it as texting.
 - Shared colors/gradients/styles live in [Theme.swift](LangCoach/LangCoach/Views/Theme.swift); reuse `Theme.*` and the custom button styles rather than hardcoding.
 - LLM-facing user errors flow through `LLMError` (`LocalizedError`); views surface `error.localizedDescription`.

@@ -1,5 +1,9 @@
 import Foundation
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import PDFKit
 import UniformTypeIdentifiers
 
@@ -38,15 +42,18 @@ enum DocumentImporter {
         case unreadable(String)
         case googleDocUnshared(String)
         case googleDocFetchFailed(String, String)
+        case legacyWord(String)
 
         var errorDescription: String? {
             switch self {
             case .unsupported(let ext): return "Unsupported file type: .\(ext)"
             case .unreadable(let name): return "Could not read text from \(name)"
             case .googleDocUnshared(let name):
-                return "“\(name)” is a private Google Doc, so its text isn't stored on your Mac — the .gdoc file is just a link. Sign in to Google to import private docs, or in Drive set “Anyone with the link” to Viewer and re-import."
+                return "“\(name)” is a private Google Doc, so its text isn't stored on your \(Platform.deviceName) — the .gdoc file is just a link. Sign in to Google to import private docs, or in Drive set “Anyone with the link” to Viewer and re-import."
             case .googleDocFetchFailed(let name, let detail):
                 return "Couldn't fetch “\(name)” from Google Drive — \(detail)"
+            case .legacyWord(let name):
+                return "“\(name)” is an old Word (.doc) file, which iPhone can't read. Save it as .docx or PDF and import that."
             }
         }
     }
@@ -88,10 +95,19 @@ enum DocumentImporter {
             text = try readPDF(url)
         case "rtf", "rtfd":
             (text, formatted) = try readAttributed(url, type: .rtf)
+        #if os(macOS)
         case "docx":
             (text, formatted) = try readAttributed(url, type: .officeOpenXML)
         case "doc":
             (text, formatted) = try readAttributed(url, type: .docFormat)
+        #else
+        case "docx":
+            let attr = try DocxReader.read(try Data(contentsOf: url))
+            (text, formatted) = (attr.string, rtf(from: attr))
+        case "doc":
+            // Old binary Word files have no reader on iPhone.
+            throw ImportError.legacyWord(url.lastPathComponent)
+        #endif
         case "html", "htm":
             (text, formatted) = try readAttributed(url, type: .html)
         default:
@@ -220,7 +236,7 @@ enum DocumentImporter {
         var sawBold = false
         attr.enumerateAttribute(.font, in: NSRange(location: 0, length: attr.length)) { value, range, _ in
             let piece = whole.substring(with: range)
-            if let font = value as? NSFont, font.fontDescriptor.symbolicTraits.contains(.bold) {
+            if let font = value as? PlatformFont, font.isBold {
                 out += wrapBold(piece)
                 sawBold = true
             } else {

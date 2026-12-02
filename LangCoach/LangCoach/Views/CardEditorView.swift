@@ -31,20 +31,40 @@ struct CardEditorView: View {
             .formStyle(.grouped)
 
             Divider()
+            #if os(macOS)
             HStack {
-                Toggle("Add another after saving", isOn: $keepOpen)
-                    .toggleStyle(.checkbox)
+                keepOpenToggle
                 Spacer()
-                Button("Done") { dismiss() }
-                Button("Save card") { save() }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(korean.trimmingCharacters(in: .whitespaces).isEmpty ||
-                              english.trimmingCharacters(in: .whitespaces).isEmpty)
+                buttons
             }
             .padding()
+            #else
+            VStack(alignment: .leading, spacing: 12) {
+                keepOpenToggle
+                HStack {
+                    Spacer()
+                    buttons
+                }
+            }
+            .padding()
+            #endif
         }
-        .frame(width: 460, height: 420)
+        .macFrame(width: 460, height: 420)
+    }
+
+    private var keepOpenToggle: some View {
+        Toggle("Add another after saving", isOn: $keepOpen)
+            .checkboxToggleStyle()
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
+        Button("Done") { dismiss() }
+        Button("Save card") { save() }
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut(.defaultAction)
+            .disabled(korean.trimmingCharacters(in: .whitespaces).isEmpty ||
+                      english.trimmingCharacters(in: .whitespaces).isEmpty)
     }
 
     private func save() {

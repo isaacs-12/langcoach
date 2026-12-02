@@ -90,14 +90,14 @@ struct StudySetupView: View {
                     Label(f.label, systemImage: f.systemImage).tag(f)
                 }
             }
-            .pickerStyle(.radioGroup)
+            .radioPickerStyle()
 
             Picker("Order", selection: $order) {
                 ForEach(StudyOrder.allCases) { o in
                     Label(o.label, systemImage: o.systemImage).tag(o)
                 }
             }
-            .pickerStyle(.radioGroup)
+            .radioPickerStyle()
 
             HStack {
                 Text("\(resolved.count) card\(resolved.count == 1 ? "" : "s")")
@@ -113,7 +113,19 @@ struct StudySetupView: View {
             }
         }
         .padding()
-        .frame(width: 260)
+        .macFrame(width: 260)
+    }
+}
+
+extension View {
+    /// A popover on the Mac; a half-height sheet on iPhone, where a popover
+    /// near the top of the screen would clip the Start button.
+    func studySetupPresentation() -> some View {
+        #if os(macOS)
+        self
+        #else
+        presentationDetents([.height(260)])
+        #endif
     }
 }
 
@@ -143,7 +155,7 @@ struct StudySessionView: View {
                 finishedView
             }
         }
-        .frame(width: 620, height: 520)
+        .macFrame(width: 620, height: 520)
         .onAppear(perform: startSession)
     }
 

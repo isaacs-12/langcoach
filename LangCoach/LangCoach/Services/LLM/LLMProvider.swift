@@ -97,9 +97,9 @@ enum LLMError: LocalizedError {
         switch self {
         case .missingKey(let p):
             if p == .apple {
-                return "Apple Intelligence isn't available on this Mac. \(AppleOnDevice.unavailableReason ?? "") Choose another option in Settings (⌘,)."
+                return "Apple Intelligence isn't available on this \(Platform.deviceName). \(AppleOnDevice.unavailableReason ?? "") Choose another option in \(Self.settingsHint)."
             }
-            return "No API key set for \(p.displayName). Add one in Settings (⌘,)."
+            return "No API key set for \(p.displayName). Add one in \(Self.settingsHint)."
         case .onDevice(let msg, _):
             return msg
         case .badResponse(let msg):
@@ -107,6 +107,14 @@ enum LLMError: LocalizedError {
         case .http(let code, let body):
             return "Request failed (HTTP \(code)): \(body)"
         }
+    }
+
+    private static var settingsHint: String {
+        #if os(macOS)
+        "Settings (⌘,)"
+        #else
+        "Settings"
+        #endif
     }
 
     /// Transient failures worth retrying: rate limits (429) and server-side

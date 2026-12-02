@@ -3,12 +3,14 @@ import Foundation
 import FoundationModels
 #endif
 
-/// Apple's on-device model (Apple Intelligence, macOS 26+). Free, private, and
-/// needs no key — but it's a small (~3B) model with a ~4k-token context window
-/// shared by instructions, prompt, and output, so inputs are trimmed to fit.
+/// Apple's on-device model (Apple Intelligence, macOS 26+ / iOS 26+). Free,
+/// private, and needs no key — but it's a small (~3B) model with a ~4k-token
+/// context window shared by instructions, prompt, and output, so inputs are
+/// trimmed to fit.
 ///
 /// This namespace compiles on every OS; the model itself is only reachable on
-/// macOS 26+ with Apple Intelligence enabled.
+/// macOS 26+ (Apple silicon) or iOS 26+ (iPhone 15 Pro and newer) with Apple
+/// Intelligence enabled.
 enum AppleOnDevice {
     static let modelID = "apple-on-device"
 
@@ -17,16 +19,24 @@ enum AppleOnDevice {
     /// Nil when the model is ready to use; otherwise a user-facing reason.
     static var unavailableReason: String? {
         #if canImport(FoundationModels)
-        if #available(macOS 26.0, *) {
+        if #available(macOS 26.0, iOS 26.0, *) {
             let model = SystemLanguageModel.default
             switch model.availability {
             case .available:
                 let korean = model.supportedLanguages.contains { $0.languageCode?.identifier == "ko" }
-                return korean ? nil : "This Mac's Apple Intelligence doesn't support Korean."
+                return korean ? nil : "This \(Platform.deviceName)'s Apple Intelligence doesn't support Korean."
             case .unavailable(.deviceNotEligible):
+                #if os(macOS)
                 return "This Mac doesn't support Apple Intelligence (it needs Apple silicon)."
+                #else
+                return "This iPhone doesn't support Apple Intelligence (it needs iPhone 15 Pro or newer)."
+                #endif
             case .unavailable(.appleIntelligenceNotEnabled):
+                #if os(macOS)
                 return "Turn on Apple Intelligence in System Settings → Apple Intelligence & Siri."
+                #else
+                return "Turn on Apple Intelligence in Settings → Apple Intelligence & Siri."
+                #endif
             case .unavailable(.modelNotReady):
                 return "The on-device model is still downloading. Try again in a few minutes."
             case .unavailable:
@@ -34,12 +44,17 @@ enum AppleOnDevice {
             }
         }
         #endif
+        #if os(macOS)
         return "Needs macOS 26 or later on an Apple silicon Mac."
+        #else
+        return "Needs iOS 26 or later on iPhone 15 Pro or newer."
+        #endif
     }
+
 
     static func makeClient() -> LLMClient? {
         #if canImport(FoundationModels)
-        if #available(macOS 26.0, *), isAvailable { return AppleOnDeviceClient() }
+        if #available(macOS 26.0, iOS 26.0, *), isAvailable { return AppleOnDeviceClient() }
         #endif
         return nil
     }
@@ -77,7 +92,7 @@ enum AppleOnDevice {
 }
 
 #if canImport(FoundationModels)
-@available(macOS 26.0, *)
+@available(macOS 26.0, iOS 26.0, *)
 struct AppleOnDeviceClient: LLMClient {
     /// Leaves roughly 1.3k of the 4k-token window for the reply.
     private static let inputBudget = 2_800
@@ -135,7 +150,7 @@ struct AppleOnDeviceClient: LLMClient {
         case .guardrailViolation, .refusal:
             return LLMError.onDevice("The on-device model declined this request. Try rephrasing, or use a cloud provider.", retryable: false)
         case .unsupportedLanguageOrLocale:
-            return LLMError.onDevice("The on-device model doesn't support this language on this Mac.", retryable: false)
+            return LLMError.onDevice("The on-device model doesn't support this language on this \(Platform.deviceName).", retryable: false)
         case .assetsUnavailable:
             return LLMError.onDevice("The on-device model isn't ready yet. Try again in a few minutes.", retryable: false)
         case .rateLimited, .concurrentRequests:

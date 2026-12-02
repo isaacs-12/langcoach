@@ -45,7 +45,15 @@ struct ConversationView: View {
             } else {
                 transcript
             }
+            #if os(iOS)
+            // On iPhone the idle composer would cover "Start chatting"; show it
+            // once there's a chat (or a start error to report).
+            if !messages.isEmpty || sending || errorText != nil {
+                composer
+            }
+            #else
             composer
+            #endif
         }
         .background(PracticeBackground())
         .navigationTitle("Conversation")
@@ -180,6 +188,9 @@ struct ConversationView: View {
         VStack(spacing: 6) {
             if let errorText {
                 Text(errorText).font(.caption).foregroundStyle(Theme.danger)
+                    #if os(iOS)
+                    .lineLimit(4)
+                    #endif
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack(alignment: .bottom, spacing: 10) {

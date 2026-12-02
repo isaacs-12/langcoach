@@ -14,6 +14,15 @@ enum Theme {
         endPoint: .bottomTrailing
     )
 
+    /// A document-like reading surface (white / near-black).
+    static var paper: Color {
+        #if os(macOS)
+        Color(nsColor: .textBackgroundColor)
+        #else
+        Color(uiColor: .systemBackground)
+        #endif
+    }
+
     static let corner: CGFloat = 16
     static let cornerLarge: CGFloat = 22
 }
@@ -97,6 +106,24 @@ struct PaneHeader<Trailing: View>: View {
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
+        #if os(macOS)
+        HStack(spacing: 12) {
+            titleBlock
+            Spacer(minLength: 8)
+            trailing()
+        }
+        #else
+        // iPhone is too narrow for title and buttons side by side: the buttons
+        // wrap onto lines below the title.
+        VStack(alignment: .leading, spacing: 12) {
+            titleBlock
+            FlowLayout(spacing: 8) { trailing() }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        #endif
+    }
+
+    private var titleBlock: some View {
         HStack(spacing: 12) {
             IconTile(systemImage: systemImage, size: 40)
             VStack(alignment: .leading, spacing: 2) {
@@ -110,8 +137,6 @@ struct PaneHeader<Trailing: View>: View {
                         .lineLimit(1)
                 }
             }
-            Spacer(minLength: 8)
-            trailing()
         }
     }
 }
@@ -276,7 +301,9 @@ struct FlowLayout: Layout {
         var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, widest: CGFloat = 0
         for (index, subview) in subviews.enumerated() {
             let size = subview.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > maxWidth {
+            // The 1pt slack keeps a row that exactly fit when measured from
+            // wrapping when it's placed in pixel-rounded bounds.
+            if x > 0, x + size.width > maxWidth + 1 {
                 x = 0
                 y += rowHeight + spacing
                 rowHeight = 0

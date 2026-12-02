@@ -1,4 +1,5 @@
 import SwiftUI
+#if os(macOS)
 import AppKit
 
 /// Read-only rich-text viewer backed by `NSTextView`. Renders the RTF stored on a
@@ -89,3 +90,64 @@ struct RichTextView: NSViewRepresentable {
         return rgb.saturationComponent < 0.15 && rgb.brightnessComponent < 0.4
     }
 }
+#else
+import UIKit
+
+/// iPhone counterpart of the Mac `RichTextView`, backed by a read-only
+/// `UITextView`. Same RTF source, same color normalization and font scaling.
+struct RichTextView: UIViewRepresentable {
+    let data: Data
+    var fontScale: CGFloat = 1
+    var paper: Bool = false
+
+    func makeUIView(context: Context) -> UITextView {
+        let textView = UITextView()
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.textContainerInset = UIEdgeInsets(top: 20, left: 16, bottom: 20, right: 16)
+        textView.textContainer.lineFragmentPadding = 0
+        textView.adjustsFontForContentSizeCategory = true
+        textView.backgroundColor = paper ? .systemBackground : .clear
+        apply(to: textView)
+        return textView
+    }
+
+    func updateUIView(_ textView: UITextView, context: Context) {
+        textView.backgroundColor = paper ? .systemBackground : .clear
+        apply(to: textView)
+    }
+
+    private func apply(to textView: UITextView) {
+        guard let attr = try? NSAttributedString(
+            data: data,
+            options: [.documentType: NSAttributedString.DocumentType.rtf],
+            documentAttributes: nil
+        ) else { return }
+        textView.attributedText = normalize(attr)
+    }
+
+    private func normalize(_ attr: NSAttributedString) -> NSAttributedString {
+        let m = NSMutableAttributedString(attributedString: attr)
+        let full = NSRange(location: 0, length: m.length)
+        m.enumerateAttribute(.foregroundColor, in: full) { value, range, _ in
+            if isBodyColor(value as? UIColor) {
+                m.addAttribute(.foregroundColor, value: UIColor.label, range: range)
+            }
+        }
+        if fontScale != 1 {
+            m.enumerateAttribute(.font, in: full) { value, range, _ in
+                guard let font = value as? UIFont else { return }
+                m.addAttribute(.font, value: font.withSize(font.pointSize * fontScale), range: range)
+            }
+        }
+        return m
+    }
+
+    private func isBodyColor(_ color: UIColor?) -> Bool {
+        guard let color else { return true }
+        var saturation: CGFloat = 0, brightness: CGFloat = 0
+        guard color.getHue(nil, saturation: &saturation, brightness: &brightness, alpha: nil) else { return true }
+        return saturation < 0.15 && brightness < 0.4
+    }
+}
+#endif

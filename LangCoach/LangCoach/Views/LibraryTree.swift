@@ -168,6 +168,30 @@ struct DocumentRow: View {
     }
 
     var body: some View {
+        #if os(macOS)
+        summary
+            .tag(doc)
+            .contentShape(Rectangle())
+            // Double-click opens the note in its own reader window; single clicks
+            // still fall through to the List for selection.
+            .onTapGesture(count: 2) { onOpen(doc) }
+            .onDrag {
+                let docs = affectedDocs
+                drag.items = docs.map { .document($0) }
+                let label = docs.count > 1 ? "\(docs.count) notes" : doc.title
+                return NSItemProvider(object: label as NSString)
+            }
+            .contextMenu { menu }
+        #else
+        // iPhone: tap pushes the note; long-press offers the same actions.
+        NavigationLink(value: LibraryRoute.note(doc.persistentModelID)) {
+            summary
+        }
+        .contextMenu { menu }
+        #endif
+    }
+
+    private var summary: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(doc.title)
                 .font(.body.weight(.medium))
@@ -181,43 +205,38 @@ struct DocumentRow: View {
                 .foregroundStyle(.tertiary)
         }
         .padding(.vertical, 4)
-        .tag(doc)
-        .contentShape(Rectangle())
-        // Double-click opens the note in its own reader window; single clicks
-        // still fall through to the List for selection.
-        .onTapGesture(count: 2) { onOpen(doc) }
-        .onDrag {
-            let docs = affectedDocs
-            drag.items = docs.map { .document($0) }
-            let label = docs.count > 1 ? "\(docs.count) notes" : doc.title
-            return NSItemProvider(object: label as NSString)
+    }
+
+    @ViewBuilder
+    private var menu: some View {
+        let docs = affectedDocs
+        Button {
+            onOpen(doc)
+        } label: {
+            #if os(macOS)
+            Label("Open in New Window", systemImage: "arrow.up.forward.square")
+            #else
+            Label("Open Reader", systemImage: "book")
+            #endif
         }
-        .contextMenu {
-            let docs = affectedDocs
-            Button {
-                onOpen(doc)
-            } label: {
-                Label("Open in New Window", systemImage: "arrow.up.forward.square")
+        Divider()
+        Button {
+            onNewFolder(docs)
+        } label: {
+            Label(docs.count > 1 ? "New Folder with \(docs.count) Notes" : "New Folder with Note",
+                  systemImage: "folder.badge.plus")
+        }
+        MoveToMenu(items: docs.map { .document($0) }, roots: roots)
+        Divider()
+        Button(role: .destructive) {
+            for d in docs {
+                selection.remove(d)
+                context.delete(d)
             }
-            Divider()
-            Button {
-                onNewFolder(docs)
-            } label: {
-                Label(docs.count > 1 ? "New Folder with \(docs.count) Notes" : "New Folder with Note",
-                      systemImage: "folder.badge.plus")
-            }
-            MoveToMenu(items: docs.map { .document($0) }, roots: roots)
-            Divider()
-            Button(role: .destructive) {
-                for d in docs {
-                    selection.remove(d)
-                    context.delete(d)
-                }
-                try? context.save()
-            } label: {
-                Label(docs.count > 1 ? "Delete \(docs.count) Notes" : "Delete",
-                      systemImage: "trash")
-            }
+            try? context.save()
+        } label: {
+            Label(docs.count > 1 ? "Delete \(docs.count) Notes" : "Delete",
+                  systemImage: "trash")
         }
     }
 }
@@ -284,6 +303,8 @@ struct FolderRow: View {
         .padding(.vertical, 2)
         .padding(.horizontal, 4)
         .background(targeted ? Theme.accent.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        // Drag-to-file is Mac-only; on iPhone use the long-press "Move to" menu.
+        #if os(macOS)
         .onDrag {
             drag.items = [.folder(folder)]
             return NSItemProvider(object: folder.name as NSString)
@@ -295,6 +316,7 @@ struct FolderRow: View {
             drag.items = []
             return true
         }
+        #endif
         .contextMenu {
             Button { onNewSubfolder(folder) } label: {
                 Label("New Subfolder", systemImage: "folder.badge.plus")

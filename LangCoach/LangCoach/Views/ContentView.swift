@@ -37,6 +37,7 @@ enum AppSection: String, CaseIterable, Identifiable {
     }
 }
 
+#if os(macOS)
 struct ContentView: View {
     @Environment(Coach.self) private var coach
     @Environment(UpdateChecker.self) private var updater
@@ -58,7 +59,7 @@ struct ContentView: View {
         .onAppear {
             if coach.shouldAutoShowSetup { coach.isShowingSetup = true }
             #if DEBUG
-            DevLaunchHooks.run(coach: coach, openWindow: openWindow)
+            DevLaunchHooks.run(coach: coach, showKoreanCheck: { openWindow(id: KoreanEvalView.windowID) })
             #endif
         }
         .task { await updater.checkAtLaunch() }
@@ -161,9 +162,83 @@ struct ContentView: View {
     }
 }
 
+#else
+
+/// iPhone: a tab per section plus an in-app Settings tab, in place of the Mac's
+/// sidebar and Settings window. Settings (provider, model, key) are per device —
+/// stored in this iPhone's UserDefaults and Keychain — so a phone can use the
+/// on-device model while a Mac uses a cloud provider.
+struct ContentView: View {
+    @Environment(Coach.self) private var coach
+    @State private var tab: PhoneTab = .section(.library)
+    @State private var settingsPath: [SettingsRoute] = []
+
+    enum PhoneTab: Hashable {
+        case section(AppSection)
+        case settings
+    }
+
+    var body: some View {
+        @Bindable var coach = coach
+        TabView(selection: $tab) {
+            ForEach(AppSection.allCases) { section in
+                Tab(section.title, systemImage: section.icon, value: PhoneTab.section(section)) {
+                    sectionView(section)
+                }
+            }
+            Tab("Settings", systemImage: "gearshape", value: PhoneTab.settings) {
+                NavigationStack(path: $settingsPath) {
+                    SettingsView()
+                        .navigationDestination(for: SettingsRoute.self) { route in
+                            switch route {
+                            case .koreanCheck: KoreanEvalView()
+                            case .about: AboutSettingsView()
+                            }
+                        }
+                }
+            }
+            // Nudge toward Settings until an AI provider works on this iPhone.
+            .badge(coach.isReady ? 0 : 1)
+        }
+        .tint(Theme.accent)
+        .environment(\.openAppSettings, OpenAppSettingsAction { tab = .settings })
+        .sheet(isPresented: $coach.isShowingSetup) { AISetupView() }
+        .onAppear {
+            if coach.shouldAutoShowSetup { coach.isShowingSetup = true }
+            #if DEBUG
+            DevLaunchHooks.run(coach: coach, showKoreanCheck: {
+                tab = .settings
+                settingsPath = [.koreanCheck]
+            })
+            #endif
+        }
+    }
+
+    /// Library and Flashcards push their own detail screens, so they own their
+    /// `NavigationStack`s; the practice screens just need one for their toolbars.
+    @ViewBuilder
+    private func sectionView(_ section: AppSection) -> some View {
+        switch section {
+        case .library: LibraryView()
+        case .flashcards: FlashcardsView()
+        case .conversation: NavigationStack { ConversationView() }
+        case .translate: NavigationStack { TranslateView() }
+        }
+    }
+}
+
+/// Screens pushed from the iPhone Settings tab.
+enum SettingsRoute: Hashable {
+    case koreanCheck
+    case about
+}
+#endif
+
 #Preview {
     ContentView()
         .environment(Coach())
+        #if os(macOS)
         .environment(UpdateChecker())
+        #endif
         .modelContainer(for: [StudyDocument.self, Deck.self, Flashcard.self], inMemory: true)
 }

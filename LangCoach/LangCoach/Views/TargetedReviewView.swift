@@ -42,7 +42,7 @@ struct TargetedReviewView: View {
                 )
             }
         }
-        .frame(minWidth: 640, minHeight: 560)
+        .macFrame(minWidth: 640, minHeight: 560)
     }
 
     @ViewBuilder
@@ -62,7 +62,13 @@ struct TargetedReviewView: View {
     }
 
     private func header(_ doc: StudyDocument) -> some View {
-        HStack(spacing: 14) {
+        // iPhone: title above a full-width mode switch.
+        #if os(macOS)
+        let layout = AnyLayout(HStackLayout(spacing: 14))
+        #else
+        let layout = AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+        #endif
+        return layout {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Reviewing")
                     .font(.caption2.weight(.semibold))
@@ -71,7 +77,9 @@ struct TargetedReviewView: View {
                     .font(.headline)
                     .lineLimit(1)
             }
+            #if os(macOS)
             Spacer(minLength: 12)
+            #endif
             Picker("Mode", selection: $mode) {
                 ForEach(Mode.allCases) { m in
                     Label(m.label, systemImage: m.icon).tag(m)
@@ -79,7 +87,9 @@ struct TargetedReviewView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
+            #if os(macOS)
             .fixedSize()
+            #endif
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)

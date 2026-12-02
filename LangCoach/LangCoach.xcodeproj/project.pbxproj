@@ -22,6 +22,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A2000001000000000000F001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXNativeTarget section */
@@ -45,6 +52,26 @@
 			productReference = A1000001000000000000P001 /* LangCoach.app */;
 			productType = "com.apple.product-type.application";
 		};
+		A2000001000000000000T001 /* LangCoach iOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A2000001000000000000C002 /* Build configuration list for PBXNativeTarget "LangCoach iOS" */;
+			buildPhases = (
+				A2000001000000000000B001 /* Sources */,
+				A2000001000000000000F001 /* Frameworks */,
+				A2000001000000000000R001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				A1000001000000000000A001 /* LangCoach */,
+			);
+			name = "LangCoach iOS";
+			productName = LangCoach;
+			productReference = A2000001000000000000P001 /* LangCoach.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -56,6 +83,9 @@
 				LastUpgradeCheck = 2620;
 				TargetAttributes = {
 					A1000001000000000000T001 = {
+						CreatedOnToolsVersion = 26.2;
+					};
+					A2000001000000000000T001 = {
 						CreatedOnToolsVersion = 26.2;
 					};
 				};
@@ -74,6 +104,7 @@
 			projectRoot = "";
 			targets = (
 				A1000001000000000000T001 /* LangCoach */,
+				A2000001000000000000T001 /* LangCoach iOS */,
 			);
 		};
 /* End PBXProject section */
@@ -86,10 +117,24 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A2000001000000000000R001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		A1000001000000000000B001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A2000001000000000000B001 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -111,6 +156,7 @@
 			isa = PBXGroup;
 			children = (
 				A1000001000000000000P001 /* LangCoach.app */,
+				A2000001000000000000P001 /* LangCoach.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -119,6 +165,13 @@
 
 /* Begin PBXFileReference section */
 		A1000001000000000000P001 /* LangCoach.app */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = LangCoach.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		A2000001000000000000P001 /* LangCoach.app */ = {
 			isa = PBXFileReference;
 			explicitFileType = wrapper.application;
 			includeInIndex = 0;
@@ -233,6 +286,76 @@
 			};
 			name = Release;
 		};
+		A2000001000000000000CT01 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Lang Coach";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.education";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright \U00a9 2026 Isaac Smith";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.byisaacs.LangCoach;
+				PRODUCT_NAME = LangCoach;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		A2000001000000000000CT02 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Lang Coach";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.education";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright \U00a9 2026 Isaac Smith";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.byisaacs.LangCoach;
+				PRODUCT_NAME = LangCoach;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -250,6 +373,15 @@
 			buildConfigurations = (
 				A1000001000000000000CT01 /* Debug */,
 				A1000001000000000000CT02 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A2000001000000000000C002 /* Build configuration list for PBXNativeTarget "LangCoach iOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A2000001000000000000CT01 /* Debug */,
+				A2000001000000000000CT02 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
