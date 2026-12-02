@@ -16,6 +16,8 @@ struct VocabExtractionSheet: View {
     @State private var deckChoice: DeckChoice = .new
     @State private var newDeckName: String = ""
     @State private var existingDeck: Deck?
+    /// The deck cards were last added to on purpose (per device); the default here.
+    @AppStorage(DeckMemory.key) private var lastDeckData: Data?
 
     enum Phase { case idle, loading, review }
     enum DeckChoice: Hashable { case new, existing }
@@ -31,6 +33,10 @@ struct VocabExtractionSheet: View {
         .sheetFrame(width: 560, height: 560)
         .onAppear {
             newDeckName = document.title
+            if let last = DeckMemory.deck(from: lastDeckData, in: decks) {
+                deckChoice = .existing
+                existingDeck = last
+            }
             if phase == .idle { extract() }
         }
     }
@@ -219,6 +225,7 @@ struct VocabExtractionSheet: View {
             context.insert(card)
         }
         try? context.save()
+        lastDeckData = DeckMemory.data(for: deck)
         dismiss()
     }
 }

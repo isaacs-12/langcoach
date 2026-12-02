@@ -296,6 +296,7 @@ private struct DeckDetailView: View {
     var onDrill: (DrillRequest) -> Void
 
     @Environment(\.modelContext) private var context
+    @Query(sort: \Deck.createdAt, order: .reverse) private var allDecks: [Deck]
     @State private var showSetup = false
     @State private var addingCard = false
     @State private var editing: Flashcard?
@@ -421,12 +422,31 @@ private struct DeckDetailView: View {
                 Label(card.isStarred ? "Unstar" : "Star",
                       systemImage: card.isStarred ? "star.slash" : "star")
             }
+            moveMenu(card)
             Button(role: .destructive) { delete(card) } label: { Label("Delete card", systemImage: "trash") }
         }
         .swipeActions(edge: .trailing) {
             Button(role: .destructive) { delete(card) } label: { Label("Delete", systemImage: "trash") }
             Button { editing = card } label: { Label("Edit", systemImage: "pencil") }
                 .tint(Theme.accent)
+        }
+    }
+
+    /// Moves a card to another deck, keeping its review history.
+    @ViewBuilder
+    private func moveMenu(_ card: Flashcard) -> some View {
+        let others = allDecks.filter { $0.persistentModelID != deck.persistentModelID }
+        if !others.isEmpty {
+            Menu {
+                ForEach(others) { other in
+                    Button(other.name) {
+                        card.deck = other
+                        try? context.save()
+                    }
+                }
+            } label: {
+                Label("Move to", systemImage: "folder")
+            }
         }
     }
 

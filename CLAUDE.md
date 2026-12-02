@@ -89,4 +89,5 @@ The **offline sentence bank** (`PracticeSentence`) is filled by `Coach.generateS
 - Shared colors/gradients/styles live in [Theme.swift](LangCoach/LangCoach/Views/Theme.swift); reuse `Theme.*`, `PillPicker`, `ChipStyle`, `softField()`, `SessionTopBar`, `AIStatusBanner` rather than hardcoding.
 - LLM-facing user errors flow through `LLMError` (`LocalizedError`); views surface `error.localizedDescription`. Error text should say what still works (e.g. offline).
 - Record practice with `StudyActivity.record(_:in:)` so streaks and the daily goal stay accurate.
+- Saving a card goes to the deck the user chose, not an auto-created one: `AddToDeckControl` (word lookups) defaults to the last deck added to on purpose (`DeckMemory`, per device), and Extract vocab and the card editor read and update the same default. Cards can be moved between decks from their context menu.
 - Pure logic goes in `Core/` with a test; anything importing SwiftUI/SwiftData stays out of `Core/`.
