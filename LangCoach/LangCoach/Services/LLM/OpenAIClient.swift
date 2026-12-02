@@ -1,13 +1,25 @@
 import Foundation
 
+/// OpenAI's Chat Completions API — also used for OpenRouter, which speaks the
+/// same protocol at a different endpoint.
 struct OpenAIClient: LLMClient {
     let apiKey: String
     let model: String
+    var endpoint = URL(string: "https://api.openai.com/v1/chat/completions")!
+    var extraHeaders: [String: String] = [:]
+
+    static func openRouter(apiKey: String, model: String) -> OpenAIClient {
+        OpenAIClient(
+            apiKey: apiKey,
+            model: model,
+            endpoint: URL(string: "https://openrouter.ai/api/v1/chat/completions")!,
+            // Attribution headers OpenRouter uses to name the app on its dashboard.
+            extraHeaders: ["HTTP-Referer": "https://github.com/\(AppInfo.repo)", "X-Title": "Lang Coach"]
+        )
+    }
 
     func send(system: String, messages: [ChatMessage], temperature: Double?) async throws -> String {
-        guard let url = URL(string: "https://api.openai.com/v1/chat/completions") else {
-            throw LLMError.badResponse("invalid URL")
-        }
+        let url = endpoint
 
         var apiMessages: [[String: String]] = []
         if !system.isEmpty {
@@ -32,6 +44,7 @@ struct OpenAIClient: LLMClient {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        for (field, value) in extraHeaders { request.setValue(value, forHTTPHeaderField: field) }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let (data, response) = try await HTTPHelper.session.data(for: request)

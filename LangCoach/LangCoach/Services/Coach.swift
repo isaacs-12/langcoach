@@ -43,7 +43,9 @@ final class Coach {
         self.connectivity = connectivity
         self.hosted = hosted
         let defaults = UserDefaults.standard
-        let kind = LLMProviderKind(rawValue: defaults.string(forKey: Keys.provider) ?? "") ?? .gemini
+        // "apple" was the on-device provider's id in an earlier build.
+        let savedKind = defaults.string(forKey: Keys.provider).map { $0 == "apple" ? LLMProviderKind.onDevice.rawValue : $0 }
+        let kind = LLMProviderKind(rawValue: savedKind ?? "") ?? .gemini
         self.providerKind = kind
         // A saved model the provider has since retired would make every request
         // 404; fall back to the current default (didSet doesn't run in init, so
@@ -72,7 +74,7 @@ final class Coach {
     var isConfigured: Bool {
         _ = keyRevision // establish dependency for @Observable
         switch providerKind {
-        case .gemini, .claude, .openai:
+        case .gemini, .openrouter, .claude, .openai:
             return !(Keychain.get(account: providerKind.keychainAccount) ?? "").isEmpty
         case .hosted:
             return hosted.isConfigured
@@ -123,17 +125,61 @@ final class Coach {
     /// Call after the hosted account changes (redeem / sign out).
     func hostedAccountChanged() { keyRevision += 1 }
 
+    // MARK: - First-run setup
+
+    /// Drives the "Choose how Lang Coach thinks" sheet (`AISetupView`).
+    var isShowingSetup = false
+
+    private static let setupDismissedKey = "onboarding.setupDismissed"
+
+    /// Opens the setup sheet automatically only until the user sets up or dismisses it.
+    var shouldAutoShowSetup: Bool {
+        !isConfigured && !UserDefaults.standard.bool(forKey: Self.setupDismissedKey)
+    }
+
+    func markSetupDismissed() {
+        UserDefaults.standard.set(true, forKey: Self.setupDismissedKey)
+    }
+
+    /// Signs in to OpenRouter (OAuth PKCE), stores the returned key, and
+    /// switches to OpenRouter.
+    func connectOpenRouter() async throws {
+        let key = try await OpenRouterAuth.signIn()
+        setKey(key, for: .openrouter)
+        switchProvider(to: .openrouter)
+    }
+
+    /// Checks a pasted Gemini key with a free, read-only call (list models), then
+    /// stores it and switches to Gemini. Throws a user-facing error if it fails.
+    func connectGemini(key raw: String) async throws {
+        let key = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var components = URLComponents(string: "https://generativelanguage.googleapis.com/v1beta/models")!
+        components.queryItems = [URLQueryItem(name: "pageSize", value: "1"), URLQueryItem(name: "key", value: key)]
+        let (data, response) = try await HTTPHelper.session.data(from: components.url!)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200...299).contains(status) else {
+            let body = String(data: data, encoding: .utf8) ?? ""
+            if status == 400 || status == 403 || body.contains("API_KEY_INVALID") {
+                throw LLMError.badResponse("Google didn't accept that key. Copy it again from AI Studio and paste it here.")
+            }
+            throw LLMError.http(status, String(body.prefix(300)))
+        }
+        setKey(key, for: .gemini)
+        if providerKind != .gemini { switchProvider(to: .gemini) }
+    }
+
     // MARK: - Client resolution
 
     private func makeClient(tier: ModelTier) throws -> LLMClient {
         let modelName = tier == .chat ? model : quickModel
         switch providerKind {
-        case .gemini, .claude, .openai:
+        case .gemini, .openrouter, .claude, .openai:
             let key = Keychain.get(account: providerKind.keychainAccount) ?? ""
             guard !key.isEmpty else { throw LLMError.missingKey(providerKind) }
             switch providerKind {
             case .claude: return ClaudeClient(apiKey: key, model: modelName)
             case .openai: return OpenAIClient(apiKey: key, model: modelName)
+            case .openrouter: return OpenAIClient.openRouter(apiKey: key, model: modelName)
             default: return GeminiClient(apiKey: key, model: modelName)
             }
         case .hosted:

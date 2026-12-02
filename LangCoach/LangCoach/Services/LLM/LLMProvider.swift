@@ -22,6 +22,9 @@ enum LLMProviderKind: String, CaseIterable, Identifiable, Codable {
     /// holds only a revocable per-person token — never a provider API key.
     case hosted
     case gemini
+    /// One key for many models, including free ones; the app can get the key by
+    /// OAuth sign-in (`OpenRouterAuth`), so nobody has to copy one.
+    case openrouter
     case claude
     case openai
     /// Apple's on-device model. No network, no key, no cost.
@@ -33,6 +36,7 @@ enum LLMProviderKind: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .hosted: return "Lang Coach Cloud"
         case .gemini: return "Google Gemini"
+        case .openrouter: return "OpenRouter"
         case .claude: return "Anthropic Claude"
         case .openai: return "OpenAI"
         case .onDevice: return "On-device (Apple Intelligence)"
@@ -42,7 +46,7 @@ enum LLMProviderKind: String, CaseIterable, Identifiable, Codable {
     /// Whether the user supplies their own provider API key.
     var usesAPIKey: Bool {
         switch self {
-        case .gemini, .claude, .openai: return true
+        case .gemini, .openrouter, .claude, .openai: return true
         case .hosted, .onDevice: return false
         }
     }
@@ -54,6 +58,7 @@ enum LLMProviderKind: String, CaseIterable, Identifiable, Codable {
     var defaultModel: String {
         switch self {
         case .gemini: return "gemini-3.8-flash"
+        case .openrouter: return "google/gemma-4-31b-it:free"
         case .claude: return "claude-sonnet-5-5"
         case .openai: return "gpt-6.2-sol"
         case .hosted: return "chat"
@@ -66,6 +71,8 @@ enum LLMProviderKind: String, CaseIterable, Identifiable, Codable {
     var defaultQuickModel: String {
         switch self {
         case .gemini: return "gemini-3.5-flash-lite"
+        // Free models share a daily request cap, so both tiers use the same one.
+        case .openrouter: return "google/gemma-4-31b-it:free"
         case .claude: return "claude-haiku-5-5"
         case .openai: return "gpt-6-luna"
         case .hosted: return "quick"
@@ -76,6 +83,14 @@ enum LLMProviderKind: String, CaseIterable, Identifiable, Codable {
     var suggestedModels: [String] {
         switch self {
         case .gemini: return ["gemini-4-carbon", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
+        case .openrouter: return [
+            // Free (rate-limited; :free ids change over time).
+            "google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free",
+            "nvidia/nemotron-3-ultra-550b-a55b:free",
+            // Paid, once the account has credits.
+            "google/gemini-3.5-flash", "google/gemini-3.5-flash-lite",
+            "anthropic/claude-haiku-4.5", "openai/gpt-4o-mini",
+        ]
         case .claude: return ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
         case .openai: return ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"]
         case .hosted, .onDevice: return []
@@ -85,6 +100,7 @@ enum LLMProviderKind: String, CaseIterable, Identifiable, Codable {
     var apiKeyURL: String {
         switch self {
         case .gemini: return "https://aistudio.google.com/app/apikey"
+        case .openrouter: return "https://openrouter.ai/settings/keys"
         case .claude: return "https://console.anthropic.com/settings/keys"
         case .openai: return "https://platform.openai.com/api-keys"
         case .hosted, .onDevice: return ""

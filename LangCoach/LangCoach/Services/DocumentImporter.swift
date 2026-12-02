@@ -109,7 +109,7 @@ enum DocumentImporter {
             (text, formatted) = try readAttributed(url, type: .rtf)
         case "docx":
             #if os(macOS)
-            (text, formatted) = try readAttributed(url, type: .officeOpenXML)
+            (text, formatted) = try readDocx(url)
             #else
             // UIKit has no Word importer, so read the .docx (a zip of XML) directly.
             let attributed = try DocxReader.read(url)
@@ -312,6 +312,18 @@ enum DocumentImporter {
         }
         return pages.joined(separator: "\n\n")
     }
+
+    #if os(macOS)
+    /// .docx needs a second pass: AppKit drops bold on runs whose font has no
+    /// bold face (Google Docs' Korean runs), so `DocxBold` restores it.
+    private static func readDocx(_ url: URL) throws -> (String, Data?) {
+        let data = try Data(contentsOf: url)
+        let options: [NSAttributedString.DocumentReadingOptionKey: Any] = [.documentType: NSAttributedString.DocumentType.officeOpenXML]
+        let attr = NSMutableAttributedString(attributedString: try NSAttributedString(data: data, options: options, documentAttributes: nil))
+        DocxBold.restore(in: attr, docx: data)
+        return (attr.string, rtf(from: attr))
+    }
+    #endif
 
     /// Reads an attributed document and returns both its plain text and an RTF
     /// serialization of its formatting.

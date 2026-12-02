@@ -38,10 +38,14 @@ struct SettingsView: View {
 
 private struct AISettingsSections: View {
     @Environment(Coach.self) private var coach
+    @Environment(AppNavigator.self) private var navigator
     @Environment(\.openURL) private var openURL
+    @AppStorage(DeveloperMode.key) private var developerMode = false
 
     @State private var keyInput = ""
     @State private var saved = false
+    @State private var signingIn: Task<Void, Never>?
+    @State private var signInError: String?
 
     var body: some View {
         @Bindable var coach = coach
@@ -69,7 +73,7 @@ private struct AISettingsSections: View {
         }
 
         switch coach.providerKind {
-        case .gemini, .claude, .openai:
+        case .gemini, .openrouter, .claude, .openai:
             apiKeySection
         case .hosted:
             HostedAccountSection()
@@ -91,6 +95,59 @@ private struct AISettingsSections: View {
                 Text("With no connection, conversation and grading fall back to Apple's on-device model where the device supports it. It's less capable than a cloud model, so replies are simpler. Flashcards, quizzes, the number trainer and saved sentences never need a connection.")
             }
         }
+
+        toolsSection
+    }
+
+    /// The setup assistant for everyone; the Korean check only in developer mode
+    /// (Today ⇄ Library 4 times within 2 seconds), since a run costs ~70 requests.
+    private var toolsSection: some View {
+        Section {
+            Button {
+                openSetupAssistant()
+            } label: {
+                Label("Setup assistant", systemImage: "wand.and.stars")
+            }
+            if developerMode {
+                #if os(macOS)
+                Button {
+                    navigator.showingKoreanCheck = true
+                } label: {
+                    Label("Korean check…", systemImage: "checklist")
+                }
+                #else
+                NavigationLink {
+                    KoreanEvalView()
+                } label: {
+                    Label("Korean check", systemImage: "checklist")
+                }
+                #endif
+                Toggle(isOn: $developerMode) {
+                    Label("Developer mode", systemImage: "hammer")
+                }
+            }
+        } header: {
+            Text("Tools")
+        } footer: {
+            Text(developerMode
+                 ? "The setup assistant walks through the easy options again. Korean check tests the current model on real study tasks."
+                 : "Walk through the easy setup options again: on-device, OpenRouter sign-in, or a free Gemini key.")
+        }
+        .buttonStyle(.borderless)
+    }
+
+    /// The setup sheet lives on the main window, so get Settings out of the way first.
+    private func openSetupAssistant() {
+        #if os(macOS)
+        coach.isShowingSetup = true
+        NSApp.keyWindow?.performClose(nil)
+        #else
+        navigator.showingSettings = false
+        Task {
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            coach.isShowingSetup = true
+        }
+        #endif
     }
 
     private var engineFooter: String {
@@ -117,6 +174,9 @@ private struct AISettingsSections: View {
 
     private var apiKeySection: some View {
         Section {
+            if coach.providerKind == .openrouter {
+                openRouterSignIn
+            }
             SecureField("Paste your \(coach.providerKind.displayName) key", text: $keyInput)
                 .answerInput()
             HStack {
@@ -152,6 +212,47 @@ private struct AISettingsSections: View {
             Text("Keys live only in the Keychain. If iCloud Keychain is on, a key saved here is available on your other devices too.")
         }
         .onAppear { keyInput = coach.key(for: coach.providerKind) }
+    }
+
+    @ViewBuilder
+    private var openRouterSignIn: some View {
+        HStack {
+            if signingIn != nil {
+                ProgressView().controlSize(.small)
+                Text("Finish signing in…").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Cancel") { signingIn?.cancel(); signingIn = nil }
+            } else {
+                Text("Sign in to get a key automatically, or paste one below.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Sign in with OpenRouter") { startOpenRouterSignIn() }
+            }
+        }
+        .buttonStyle(.borderless)
+        if signingIn != nil {
+            OpenRouterReopenHint()
+        }
+        if let signInError {
+            Text(signInError).font(.caption).foregroundStyle(Theme.danger)
+        }
+    }
+
+    private func startOpenRouterSignIn() {
+        signInError = nil
+        signingIn = Task {
+            do {
+                try await coach.connectOpenRouter()
+                keyInput = coach.key(for: .openrouter)
+                saved = true
+            } catch is CancellationError {
+            } catch OpenRouterAuth.AuthError.cancelled {
+            } catch {
+                signInError = error.localizedDescription
+            }
+            signingIn = nil
+        }
     }
 
     private func statusRow(ok: Bool, text: String) -> some View {

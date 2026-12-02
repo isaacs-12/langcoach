@@ -21,6 +21,16 @@ enum AppInfo {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
     }
 
+    /// "Mac", "iPhone" or "iPad" — for copy like "runs on this iPhone".
+    @MainActor
+    static var deviceKind: String {
+        #if os(macOS)
+        return "Mac"
+        #else
+        return UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+        #endif
+    }
+
     /// A human-readable name for this device, used to label its cloud token.
     @MainActor
     static var deviceName: String {
@@ -42,6 +52,8 @@ final class AppNavigator {
     var showingSettings = false
     /// Set to present the Library's sync sources panel.
     var showingSources = false
+    /// Set to open the Korean check (developer mode): a window on macOS, a sheet on iOS.
+    var showingKoreanCheck = false
 
     func open(_ section: AppSection) { self.section = section }
 }
@@ -97,6 +109,16 @@ extension View {
         frame(width: width, height: height)
         #else
         self
+        #endif
+    }
+
+    /// Text-link look for secondary buttons (`.link` is macOS-only).
+    @ViewBuilder
+    func linkButtonStyle() -> some View {
+        #if os(macOS)
+        buttonStyle(.link)
+        #else
+        buttonStyle(.borderless)
         #endif
     }
 

@@ -37,14 +37,22 @@ The **iPhone/iPad app** is distributed through TestFlight — see
 
 ## Enable the AI features
 
-Lang Coach brings its own brain — you plug in an API key from the AI provider you prefer.
-The default (and cheapest to get started with) is **Google Gemini**:
+On first launch Lang Coach asks how it should think. Pick whichever suits you — you can
+change it any time in **Settings → AI** (and walk through it again from Settings → Tools):
 
-1. **[Create a free Gemini API key →](https://aistudio.google.com/apikey)**
-   (sign in with any Google account and click *Create API key*).
-2. In Lang Coach, open **Settings (⌘,) → AI Provider**.
-3. Paste the key and click **Save key**. It's stored in your macOS Keychain — never in a
-   file, never synced anywhere.
+- **On this device (Apple Intelligence)** — free, private, no setup, on supported devices
+  running iOS/macOS 26+ (iPhone 15 Pro or newer, Apple silicon Macs). A small model, so its
+  Korean is simpler than the cloud options.
+- **Sign in with OpenRouter** — sign in with Google or email and Lang Coach gets its own key
+  automatically, no copying. Free models allow about 50 requests a day (1,000 a day once
+  you've added $10 of credit).
+- **Free Google Gemini key** — about a minute:
+  1. **[Create a free Gemini API key →](https://aistudio.google.com/apikey)**
+     (sign in with any Google account and click *Create API key*).
+  2. Back in Lang Coach, tap **Paste**. The key is checked, then stored in your Keychain.
+     Google's free tier may use your requests to improve its models.
+
+The provider choice is per device — e.g. on-device on your iPhone and OpenRouter on your Mac.
 
 Prefer another provider? Anthropic Claude ([get a key](https://console.anthropic.com/settings/keys))
 and OpenAI ([get a key](https://platform.openai.com/api-keys)) work the same way — pick the

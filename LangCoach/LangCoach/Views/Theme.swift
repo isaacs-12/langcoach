@@ -300,7 +300,9 @@ struct FlowLayout: Layout {
         var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, widest: CGFloat = 0
         for (index, subview) in subviews.enumerated() {
             let size = subview.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > maxWidth {
+            // The 1pt slack keeps a row that exactly fit when measured from
+            // wrapping when it's placed in pixel-rounded bounds.
+            if x > 0, x + size.width > maxWidth + 1 {
                 x = 0
                 y += rowHeight + spacing
                 rowHeight = 0
@@ -383,7 +385,7 @@ struct AIStatusBanner: View {
         case .notConfigured:
             row(icon: "sparkles", tint: Theme.warning,
                 text: "Set up AI coaching to chat and get graded feedback.",
-                action: ("Set up", { navigator.showingSettings = true }))
+                action: ("Set up", { coach.isShowingSetup = true }))
         }
     }
 

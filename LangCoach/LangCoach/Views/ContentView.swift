@@ -62,8 +62,12 @@ struct ContentView: View {
     @Environment(Coach.self) private var coach
     @Environment(AppNavigator.self) private var navigator
     @Environment(SyncMonitor.self) private var syncMonitor
+    @AppStorage(DeveloperMode.key) private var developerMode = false
+    @State private var unlock = DeveloperModeUnlock()
+    @State private var developerModeNotice: String?
 
     var body: some View {
+        @Bindable var coach = coach
         VStack(spacing: 0) {
             if case .inMemory(let reason) = syncMonitor.mode {
                 Label(reason, systemImage: "exclamationmark.triangle.fill")
@@ -74,6 +78,28 @@ struct ContentView: View {
                     .background(Theme.danger)
             }
             platformRoot
+        }
+        // First-run "Choose how Lang Coach thinks" (on-device, OpenRouter, Gemini).
+        .sheet(isPresented: $coach.isShowingSetup) { AISetupView() }
+        .onAppear {
+            if coach.shouldAutoShowSetup { coach.isShowingSetup = true }
+            #if DEBUG
+            DevLaunchHooks.run(coach: coach, navigator: navigator)
+            #endif
+        }
+        // Hidden developer mode: Today ⇄ Library, 4 switches within 2 seconds.
+        .onChange(of: navigator.section) { old, new in
+            let pair: Set<AppSection> = [.today, .library]
+            if unlock.register(qualifying: pair.contains(old) && pair.contains(new)) {
+                developerMode.toggle()
+                developerModeNotice = DeveloperMode.message(enabled: developerMode)
+            }
+        }
+        .alert(developerModeNotice ?? "", isPresented: Binding(
+            get: { developerModeNotice != nil },
+            set: { if !$0 { developerModeNotice = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
         }
     }
 
@@ -154,8 +180,15 @@ struct ContentView: View {
                     .sheetCloseButton()
             }
         }
+        .sheet(isPresented: $navigator.showingKoreanCheck) {
+            NavigationStack {
+                KoreanEvalView()
+                    .sheetCloseButton()
+            }
+        }
     }
     #else
+    @Environment(\.openWindow) private var openWindow
     @Environment(UpdateChecker.self) private var updater
     @Environment(\.openSettings) private var openSettings
 
@@ -179,6 +212,11 @@ struct ContentView: View {
             guard show else { return }
             openSettings()
             navigator.showingSettings = false
+        }
+        .onChange(of: navigator.showingKoreanCheck) { _, show in
+            guard show else { return }
+            openWindow(id: KoreanEvalView.windowID)
+            navigator.showingKoreanCheck = false
         }
     }
 
@@ -254,7 +292,7 @@ struct ContentView: View {
 
     private var providerFooter: some View {
         Button {
-            openSettings()
+            if coach.readiness == .notConfigured { coach.isShowingSetup = true } else { openSettings() }
         } label: {
             HStack(spacing: 8) {
                 Circle()

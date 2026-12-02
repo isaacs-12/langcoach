@@ -293,10 +293,10 @@ struct ConversationView: View {
                      isLessonReview: session.isLessonReview)
     }
 
-    private func systemPrompt(
-        level: ConversationLevel, topic: String, lessonContext: String?, isLessonReview: Bool
-    ) -> String {
-        var p = """
+    /// The core texting-partner prompt, shared with the Korean check so the
+    /// eval exercises exactly what users get.
+    static func basePrompt(level: ConversationLevel) -> String {
+        """
         You are 코치, a warm, patient Korean texting partner for a language learner. \
         You are chatting over text messages, so write like a friend texting: short, \
         casual, natural. Level: \(level.rawValue). \(level.guidance)
@@ -318,6 +318,12 @@ struct ConversationView: View {
         "correction": if hasErrors, the corrected/natural Korean version of what they wrote, else "",
         "note": if hasErrors, a brief English explanation of the fix (1-2 sentences), else "".
         """
+    }
+
+    private func systemPrompt(
+        level: ConversationLevel, topic: String, lessonContext: String?, isLessonReview: Bool
+    ) -> String {
+        var p = Self.basePrompt(level: level)
         if !topic.trimmingCharacters(in: .whitespaces).isEmpty {
             p += "\n\nToday's topic/scenario: \(topic)."
         }
