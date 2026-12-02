@@ -90,6 +90,11 @@ struct LangCoachApp: App {
                 .onChange(of: services.connectivity.reconnectCount) { _, _ in
                     services.refresh()
                 }
+                // Adding an API key (or switching provider) is what makes cloud
+                // AI available; notes that synced in before that need distilling.
+                .onChange(of: services.coach.canUseCloudAI) { _, ready in
+                    if ready { services.processor.distillPending() }
+                }
         }
         #if os(macOS)
         .windowToolbarStyle(.unified)
