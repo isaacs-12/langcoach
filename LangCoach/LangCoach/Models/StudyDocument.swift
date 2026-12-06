@@ -45,6 +45,15 @@ final class StudyDocument {
     @Relationship(deleteRule: .nullify, inverse: \ChatSession.document)
     var chats: [ChatSession]? = []
 
+    /// Decks made from this lesson. Deleting the note keeps them (and drops the link).
+    @Relationship(deleteRule: .nullify, inverse: \Deck.sourceDocument)
+    var decks: [Deck]? = []
+
+    /// Flashcards extracted from this lesson, whichever deck they were saved to.
+    /// Deleting the note keeps the cards (and drops the link).
+    @Relationship(deleteRule: .nullify, inverse: \Flashcard.sourceDocument)
+    var flashcards: [Flashcard]? = []
+
     init(title: String, sourceFilename: String, text: String, importedAt: Date = .now, studyMemory: String = "", formattedData: Data? = nil, sourcePath: String = "", sourceModified: Date? = nil, sourceCreated: Date? = nil, folder: NoteFolder? = nil) {
         self.title = title
         self.sourceFilename = sourceFilename
@@ -65,6 +74,19 @@ final class StudyDocument {
     /// Notes ordered most recent lesson first — the order every note picker uses.
     static func newestFirst(_ docs: [StudyDocument]) -> [StudyDocument] {
         docs.sorted { $0.lessonDate > $1.lessonDate }
+    }
+
+    /// Decks made from this lesson (never nil).
+    var allDecks: [Deck] { decks ?? [] }
+    /// Cards extracted from this lesson, in any deck (never nil).
+    var allFlashcards: [Flashcard] { flashcards ?? [] }
+
+    /// Every deck holding this lesson's material: decks made from it, plus decks
+    /// its cards were added to. Newest first.
+    var studyDecks: [Deck] {
+        var seen = Set<PersistentIdentifier>()
+        let decks = (allDecks + allFlashcards.compactMap(\.deck)).filter { seen.insert($0.persistentModelID).inserted }
+        return Deck.newestFirst(decks)
     }
 
     /// Whether a distilled study memory is available for practice context.

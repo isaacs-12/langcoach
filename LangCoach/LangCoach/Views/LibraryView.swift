@@ -32,6 +32,8 @@ struct LibraryView: View {
     @State private var pendingDeleteFolder: NoteFolder?
     @State private var rootDropTargeted = false
     @State private var search = ""
+    /// A note opened from elsewhere (e.g. a deck's lesson link) on a narrow screen.
+    @State private var pushedNote: StudyDocument?
 
     /// Top-level folders, sorted by name.
     private var rootFolders: [NoteFolder] {
@@ -181,11 +183,16 @@ struct LibraryView: View {
                 } detail: {
                     docDetail
                 }
+                .onAppear { revealRequestedNote(wide: true) }
+                .onChange(of: navigator.revealNote) { revealRequestedNote(wide: true) }
             } else {
                 VStack(spacing: 0) {
                     SyncStatusStrip()
                     refreshableList(wide: false)
                 }
+                .navigationDestination(item: $pushedNote) { NoteDetailView(doc: $0) }
+                .onAppear { revealRequestedNote(wide: false) }
+                .onChange(of: navigator.revealNote) { revealRequestedNote(wide: false) }
             }
         }
         .navigationDestination(for: StudyDocument.self) { doc in
@@ -398,6 +405,16 @@ struct LibraryView: View {
 
     /// Open a note in its own standalone reader window (macOS; see the
     /// `note-reader` `WindowGroup` in `LangCoachApp`).
+    /// Shows the note another section asked for (`AppNavigator.show(_:)`):
+    /// selected beside the list when wide, pushed when narrow.
+    private func revealRequestedNote(wide: Bool) {
+        guard let doc = navigator.revealNote else { return }
+        navigator.revealNote = nil
+        search = ""
+        selection = [doc]
+        if !wide { pushedNote = doc }
+    }
+
     private func openNote(_ doc: StudyDocument) {
         #if os(macOS)
         openWindow(id: "note-reader", value: doc.persistentModelID)

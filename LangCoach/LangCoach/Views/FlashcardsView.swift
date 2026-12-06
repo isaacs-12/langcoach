@@ -9,8 +9,15 @@ private enum DeckSelection: Hashable {
 
 struct FlashcardsView: View {
     @Environment(\.modelContext) private var context
-    @Query(sort: \Deck.createdAt, order: .reverse) private var decks: [Deck]
+    @Environment(AppNavigator.self) private var navigator
+    @Query private var storedDecks: [Deck]
 
+    /// Decks newest first by when their material was taught: a lesson deck by
+    /// its lesson's date, any other deck by when it was made.
+    private var decks: [Deck] { Deck.newestFirst(storedDecks) }
+
+    /// A deck opened from elsewhere (a lesson's Flashcards link) on a narrow screen.
+    @State private var pushedDeck: DeckSelection?
     @State private var selection: DeckSelection? = .all
     @State private var studying: StudyRequest?
     @State private var drilling: DrillRequest?
@@ -98,8 +105,13 @@ struct FlashcardsView: View {
                 } detail: {
                     detail(for: selection ?? .all)
                 }
+                .onAppear { revealRequestedDeck(wide: true) }
+                .onChange(of: navigator.revealDeck) { revealRequestedDeck(wide: true) }
             } else {
                 List { deckRows(selecting: false) }
+                    .navigationDestination(item: $pushedDeck) { detail(for: $0) }
+                    .onAppear { revealRequestedDeck(wide: false) }
+                    .onChange(of: navigator.revealDeck) { revealRequestedDeck(wide: false) }
             }
         }
         .navigationDestination(for: DeckSelection.self) { destination in
@@ -142,8 +154,15 @@ struct FlashcardsView: View {
                             .foregroundStyle(Theme.accent)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(deck.name).font(.body.weight(.medium)).lineLimit(1)
-                            Text("\(deck.allCards.count) card\(deck.allCards.count == 1 ? "" : "s")")
-                                .font(.caption).foregroundStyle(.secondary)
+                            HStack(spacing: 4) {
+                                Text("\(deck.allCards.count) card\(deck.allCards.count == 1 ? "" : "s")")
+                                Text("·")
+                                if deck.sourceDocument != nil {
+                                    Image(systemName: "doc.text").imageScale(.small)
+                                }
+                                Text(deck.sortDate.formatted(date: .abbreviated, time: .omitted))
+                            }
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                         Spacer()
                         if deck.dueCount > 0 { dueBadge(deck.dueCount) }
@@ -193,6 +212,15 @@ struct FlashcardsView: View {
             .padding(.horizontal, 7).padding(.vertical, 2)
             .background(Theme.brandGradient, in: Capsule())
             .accessibilityLabel("\(count) due")
+    }
+
+    /// Shows the deck another section asked for (`AppNavigator.show(_:)`):
+    /// selected beside the list when wide, pushed when narrow.
+    private func revealRequestedDeck(wide: Bool) {
+        guard let deck = navigator.revealDeck else { return }
+        navigator.revealDeck = nil
+        selection = .deck(deck)
+        if !wide { pushedDeck = .deck(deck) }
     }
 
     private func createDeck() {
@@ -296,6 +324,7 @@ private struct DeckDetailView: View {
     var onDrill: (DrillRequest) -> Void
 
     @Environment(\.modelContext) private var context
+    @Environment(AppNavigator.self) private var navigator
     @Query(sort: \Deck.createdAt, order: .reverse) private var allDecks: [Deck]
     @State private var showSetup = false
     @State private var addingCard = false
@@ -305,7 +334,7 @@ private struct DeckDetailView: View {
     @State private var renameText = ""
 
     private var visibleCards: [Flashcard] {
-        let sorted = deck.allCards.sorted { $0.createdAt > $1.createdAt }
+        let sorted = Flashcard.newestFirst(deck.allCards)
         let query = search.trimmingCharacters(in: .whitespaces)
         guard !query.isEmpty else { return sorted }
         return sorted.filter {
@@ -324,6 +353,10 @@ private struct DeckDetailView: View {
                         .controlSize(.large)
                     StudyButton(title: deck.name, pool: deck.allCards, distractorPool: allCards,
                                 showSetup: $showSetup, onStudy: onStudy, onDrill: onDrill)
+                }
+                // Hand-made decks link their lesson cards one by one instead.
+                if deck.sourceDocument != nil {
+                    DeckLessonsStrip(lessons: deck.lessons)
                 }
                 DeckStats(cards: deck.allCards)
             }
@@ -396,6 +429,11 @@ private struct DeckDetailView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(card.korean).font(.body.weight(.semibold))
                 Text(card.english).font(.caption).foregroundStyle(.secondary)
+                // The deck header already names the deck's own lesson.
+                if let lesson = card.sourceDocument,
+                   lesson.persistentModelID != deck.sourceDocument?.persistentModelID {
+                    LessonLink(doc: lesson, compact: true)
+                }
             }
             Spacer(minLength: 8)
             if card.isNew {
@@ -423,6 +461,11 @@ private struct DeckDetailView: View {
                       systemImage: card.isStarred ? "star.slash" : "star")
             }
             moveMenu(card)
+            if let lesson = card.sourceDocument {
+                Button { navigator.show(lesson) } label: {
+                    Label("Open lesson “\(lesson.title)”", systemImage: "doc.text")
+                }
+            }
             Button(role: .destructive) { delete(card) } label: { Label("Delete card", systemImage: "trash") }
         }
         .swipeActions(edge: .trailing) {

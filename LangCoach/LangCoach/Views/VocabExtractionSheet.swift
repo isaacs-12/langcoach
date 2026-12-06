@@ -208,6 +208,7 @@ struct VocabExtractionSheet: View {
         case .new:
             deck = Deck(name: newDeckName.trimmingCharacters(in: .whitespaces),
                         detail: "From \(document.title)")
+            deck.sourceDocument = document
             context.insert(deck)
         case .existing:
             guard let existingDeck else { return }
@@ -220,7 +221,8 @@ struct VocabExtractionSheet: View {
                 english: item.vocab.english,
                 reading: item.vocab.reading,
                 example: item.vocab.example,
-                deck: deck
+                deck: deck,
+                sourceDocument: document
             )
             context.insert(card)
         }

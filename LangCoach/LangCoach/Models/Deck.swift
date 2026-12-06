@@ -15,6 +15,9 @@ final class Deck {
     /// `StarterContent`), so it's offered once rather than duplicated. Empty for
     /// decks the user made.
     var seedID: String = ""
+    /// The lesson this deck was made from (Extract vocab › New deck), or nil for
+    /// decks made by hand. Inverse of `StudyDocument.decks`.
+    var sourceDocument: StudyDocument? = nil
 
     @Relationship(deleteRule: .cascade, inverse: \Flashcard.deck)
     var cards: [Flashcard]? = []
@@ -32,6 +35,30 @@ final class Deck {
     /// Cards that are due for review right now.
     func dueCards(asOf date: Date = .now) -> [Flashcard] {
         allCards.filter { $0.dueDate <= date }.sorted { $0.dueDate < $1.dueDate }
+    }
+
+    /// When this deck's material was taught: the newest lesson it holds when it
+    /// was made from a lesson, otherwise when it was created. Decks sort by this.
+    var sortDate: Date {
+        LessonChronology.deckDate(ownLesson: sourceDocument?.lessonDate,
+                                  cardLessons: allCards.compactMap { $0.sourceDocument?.lessonDate },
+                                  created: createdAt)
+    }
+
+    /// Decks ordered by `sortDate`, newest first.
+    static func newestFirst(_ decks: [Deck]) -> [Deck] {
+        decks.map { (deck: $0, key: (date: $0.sortDate, created: $0.createdAt)) }
+            .sorted { LessonChronology.newerFirst($0.key, $1.key) }
+            .map(\.deck)
+    }
+
+    /// The lessons this deck's material comes from — its own, then its cards' —
+    /// newest first, without repeats.
+    var lessons: [StudyDocument] {
+        var seen = Set<PersistentIdentifier>()
+        let docs = ([sourceDocument] + allCards.map(\.sourceDocument)).compactMap { $0 }
+            .filter { seen.insert($0.persistentModelID).inserted }
+        return StudyDocument.newestFirst(docs)
     }
 
     var newCount: Int { allCards.filter(\.isNew).count }

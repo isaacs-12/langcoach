@@ -30,15 +30,16 @@ struct NoteDetailView: View {
                 .controlSize(.large)
                 .help("Open this note in its own reader window")
                 reviewButton.controlSize(.large)
+                LessonDecksButton(doc: doc).controlSize(.large)
                 extractButton.controlSize(.large)
             }
             .padding()
             Divider()
             #else
-            HStack(spacing: 10) {
-                reviewButton
-                extractButton
-                Spacer(minLength: 0)
+            // Full labels when they fit; short ones on a narrow iPhone.
+            ViewThatFits(in: .horizontal) {
+                actionRow(compact: false)
+                actionRow(compact: true)
             }
             .padding(.horizontal)
             .padding(.vertical, 10)
@@ -73,7 +74,21 @@ struct NoteDetailView: View {
         }
     }
 
-    private var reviewButton: some View {
+    #if os(iOS)
+    private func actionRow(compact: Bool) -> some View {
+        HStack(spacing: 10) {
+            reviewButton(compact: compact).fixedSize()
+            LessonDecksButton(doc: doc, compact: compact).fixedSize()
+            extractButton(compact: compact).fixedSize()
+            Spacer(minLength: 0)
+        }
+    }
+    #endif
+
+    private var reviewButton: some View { reviewButton(compact: false) }
+    private var extractButton: some View { extractButton(compact: false) }
+
+    private func reviewButton(compact: Bool) -> some View {
         Button {
             #if os(macOS)
             openWindow(id: "lesson-review", value: doc.persistentModelID)
@@ -81,17 +96,17 @@ struct NoteDetailView: View {
             reviewing = true
             #endif
         } label: {
-            Label("Review lesson", systemImage: "graduationcap")
+            Label(compact ? "Review" : "Review lesson", systemImage: "graduationcap")
         }
         .buttonStyle(.bordered)
         .help("Practice conversation and translation focused on this lesson")
     }
 
-    private var extractButton: some View {
+    private func extractButton(compact: Bool) -> some View {
         Button {
             extracting = true
         } label: {
-            Label("Extract vocab", systemImage: "sparkles")
+            Label(compact ? "Extract" : "Extract vocab", systemImage: "sparkles")
         }
         .buttonStyle(.borderedProminent)
         .tint(Theme.accent)

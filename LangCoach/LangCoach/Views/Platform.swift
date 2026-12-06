@@ -55,7 +55,29 @@ final class AppNavigator {
     /// Set to open the Korean check (developer mode): a window on macOS, a sheet on iOS.
     var showingKoreanCheck = false
 
+    /// A note to reveal in the Library; consumed (set back to nil) by `LibraryView`.
+    var revealNote: StudyDocument?
+    /// A deck to reveal in Flashcards; consumed (set back to nil) by `FlashcardsView`.
+    var revealDeck: Deck?
+    /// Bumped by `show(_:)` so a Mac main window comes forward when the request
+    /// came from another window (e.g. a note reader).
+    private(set) var revealCount = 0
+
     func open(_ section: AppSection) { self.section = section }
+
+    /// Opens a lesson in the Library.
+    func show(_ note: StudyDocument) {
+        revealNote = note
+        section = .library
+        revealCount += 1
+    }
+
+    /// Opens a deck in Flashcards.
+    func show(_ deck: Deck) {
+        revealDeck = deck
+        section = .flashcards
+        revealCount += 1
+    }
 }
 
 enum Clipboard {
@@ -339,3 +361,39 @@ extension View {
         #endif
     }
 }
+
+extension View {
+    /// Brings this view's window to the front whenever `trigger` changes — so a
+    /// link followed from another window (a Mac note reader) lands in sight.
+    /// Nothing to do on iOS, where the app has one window in view.
+    @ViewBuilder
+    func bringsWindowForward<T: Equatable>(on trigger: T) -> some View {
+        #if os(macOS)
+        background(WindowFronter(trigger: trigger))
+        #else
+        self
+        #endif
+    }
+}
+
+#if os(macOS)
+private struct WindowFronter<T: Equatable>: NSViewRepresentable {
+    let trigger: T
+
+    final class Coordinator { var last: T? }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSView {
+        context.coordinator.last = trigger
+        return NSView()
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        guard context.coordinator.last != trigger else { return }
+        context.coordinator.last = trigger
+        guard let window = view.window, !window.isKeyWindow else { return }
+        window.makeKeyAndOrderFront(nil)
+    }
+}
+#endif

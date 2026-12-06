@@ -39,11 +39,12 @@ func resolveStudyCards(_ pool: [Flashcard], filter: StudyFilter, order: StudyOrd
     }
     switch order {
     case .inOrder:
-        // Natural reading order for browsing; due date when cramming what's due.
+        // Natural reading order (lesson by lesson, oldest first) for browsing;
+        // due date when cramming what's due.
         if filter == .due {
             result.sort { $0.dueDate < $1.dueDate }
         } else {
-            result.sort { $0.createdAt < $1.createdAt }
+            result = Flashcard.oldestFirst(result)
         }
     case .shuffle:
         result.shuffle()
