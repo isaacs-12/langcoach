@@ -544,19 +544,79 @@ final class Coach {
         "partOfSpeech": short English part of speech (e.g. "verb", "noun", "particle", "adjective", "adverb"),
         "meaning": a concise English definition of the root meaning that fits this context,
         "note": one short English note on how it is used here — tense, politeness, \
-        attached particle, or nuance. Empty "" if there is nothing useful to add.
+        attached particle, or nuance. Empty "" if there is nothing useful to add.\(wantsHanja ? Self.hanjaKeys : "")
         """
         let user = """
         SENTENCE: \(sentence)
         TAPPED WORD: \(word)
         """
         let raw = try await quickComplete(system: system, user: user, temperature: 0.2)
-        let def = try Self.decodeDefinition(raw)
+        var def = try Self.decodeDefinition(raw)
         // A well-formed but empty object (wrong shape that still decoded) is a miss.
         guard !def.dictionaryForm.isEmpty || !def.meaning.isEmpty else {
             throw LLMError.badResponse("Empty definition for \(word)")
         }
+        if wantsHanja, let hanja = def.hanja {
+            let root = def.dictionaryForm.isEmpty ? word : def.dictionaryForm
+            let readings = Dictionary(def.characters.map { ($0.hanja, $0.reading) }, uniquingKeysWith: { a, _ in a })
+            def.hanja = Hanja.align(korean: root, hanja: hanja, readings: readings)
+        } else {
+            def.hanja = nil
+            def.characters = []
+        }
         return def
+    }
+
+    /// Whether to ask for hanja: only in Hanja mode, and only of a cloud model —
+    /// the small on-device one gets characters wrong more often than right.
+    private var wantsHanja: Bool { HanjaMode.isEnabled && readiness == .ready }
+
+    /// The extra keys `defineWord` asks for in Hanja mode.
+    private static let hanjaKeys = """
+    ,
+    "hanja": the dictionary form written with each Sino-Korean syllable replaced by its \
+    hanja and native Korean syllables left in Hangul, so it has exactly as many characters \
+    (학교 → 學校, 선생님 → 先生님, 공부하다 → 工夫하다). Use the hanja for THIS meaning \
+    (학 in 학교 is 學, not 鶴). "" for native Korean words, loanwords, or if you are not sure,
+    "characters": for each distinct hanja in "hanja", an object with "hanja" (the character), \
+    "reading" (its Korean reading, e.g. 학), "meaning" (its Korean gloss word, the 훈, e.g. 배울) \
+    and "english" (a 1–3 word English gloss, e.g. "learn, study"); [] when there is no hanja.
+    """
+
+    /// Looks up the hanja for a batch of words (Hanja mode's background fill
+    /// for cards). Returns one annotation per word the model answered, with
+    /// `hanja` as the model wrote it — check it with `Hanja.align` before use.
+    func annotateHanja(_ words: [String]) async throws -> [HanjaAnnotation] {
+        guard !words.isEmpty else { return [] }
+        let system = """
+        You are a Korean lexicographer. For each Korean word or phrase, give its hanja (漢字).
+
+        - Write the whole item with each Sino-Korean syllable replaced by its hanja and every \
+        native Korean syllable left in Hangul, so it has exactly as many characters as the \
+        Korean (학교 → 學校, 선생님 → 先生님, 공부하다 → 工夫하다).
+        - Use the hanja for the item's usual meaning (학 in 학교 is 學, not 鶴).
+        - Native Korean words and loanwords have no hanja: use "".
+        - Never guess. If you are not sure, use "".
+
+        Respond ONLY with a JSON array (no markdown fences), one object per input line, in \
+        the same order, with keys:
+        "word": the Korean exactly as given,
+        "hanja": the item written with hanja as above, or "",
+        "characters": for each distinct hanja used, an object with "hanja" (the character), \
+        "reading" (its Korean reading, e.g. 학), "meaning" (its Korean gloss word, the 훈, \
+        e.g. 배울) and "english" (a 1–3 word English gloss, e.g. "learn, study").
+        """
+        let raw = try await quickComplete(system: system, user: words.joined(separator: "\n"), temperature: 0.1)
+        var annotations = HanjaAnnotation.decodeBatch(raw)
+        guard !annotations.isEmpty else {
+            throw LLMError.badResponse("Could not parse hanja JSON.\n\(String(raw.prefix(400)))")
+        }
+        // Match replies to the words asked: by echo, else by position.
+        let byPosition = annotations.count == words.count
+        for i in annotations.indices {
+            if !words.contains(annotations[i].word), byPosition { annotations[i].word = words[i] }
+        }
+        return annotations.filter { words.contains($0.word) }
     }
 
     /// Generates a batch of sentence pairs for the **offline practice bank** in a

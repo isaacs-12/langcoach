@@ -149,6 +149,74 @@ final class NoteProcessor {
         worker = nil
     }
 
+    // MARK: - Hanja
+
+    /// Set while cards' hanja is being looked up in the background.
+    private(set) var annotatingHanja = false
+    /// Why the last hanja lookup stopped, for the Roots page to show.
+    private(set) var hanjaError: String?
+    private var hanjaAsked = Set<String>()
+    private static let hanjaBatchSize = 30
+
+    /// In Hanja mode, looks up the hanja for every card that hasn't had it
+    /// looked up, and describes any character a card uses that isn't known yet
+    /// (e.g. one typed in by hand). Called when Hanja mode is turned on, at
+    /// launch and foregrounding, and after cards are added. Safe to call often.
+    func annotateHanjaPending() {
+        guard HanjaMode.isEnabled, coach.canUseCloudAI, !annotatingHanja else { return }
+        annotatingHanja = true
+        Task { [weak self] in
+            await self?.annotateHanja()
+            self?.annotatingHanja = false
+        }
+    }
+
+    private func annotateHanja() async {
+        let cards = (try? context.fetch(FetchDescriptor<Flashcard>())) ?? []
+        let known = HanjaStore.records(in: context)
+        let pending = cards.filter { card in
+            !card.hanjaChecked || Hanja.characters(in: card.hanja).contains { known[$0] == nil }
+        }
+        // Each word once per run: a character the model never describes (one
+        // typed in by hand, say) mustn't be asked about on every foregrounding.
+        let words = pending.map { $0.korean.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && hanjaAsked.insert($0).inserted }
+        hanjaError = nil
+
+        var start = 0
+        while start < words.count {
+            guard HanjaMode.isEnabled else {
+                hanjaAsked.subtract(words[start...])
+                return
+            }
+            let batch = Array(words[start..<min(start + Self.hanjaBatchSize, words.count)])
+            start += batch.count
+            do {
+                let annotations = try await coach.annotateHanja(batch)
+                let characters = annotations.flatMap(\.characters)
+                HanjaStore.upsert(characters, in: context)
+                let readings = HanjaStore.readings(in: context, adding: characters)
+                let byWord = Dictionary(annotations.map { ($0.word, $0) }, uniquingKeysWith: { a, _ in a })
+                for card in pending where !card.isDeleted && !card.hanjaChecked {
+                    let word = card.korean.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard batch.contains(word) else { continue }
+                    // A word the model skipped counts as checked, so it isn't
+                    // asked about again on every launch.
+                    card.hanja = byWord[word].map { Hanja.align(korean: word, hanja: $0.hanja, readings: readings) } ?? ""
+                    card.hanjaChecked = true
+                }
+                try? context.save()
+            } catch {
+                hanjaError = "Couldn't look up hanja: \(error.localizedDescription)"
+                hanjaAsked.subtract(batch)
+                if !((error as? LLMError)?.isRetryable ?? false) {
+                    hanjaAsked.subtract(words[start...])
+                    return
+                }
+            }
+        }
+    }
+
     // MARK: - Offline sentence packs
 
     /// Generates practice sentences (with reference answers) for each lesson and

@@ -27,6 +27,7 @@ enum Persistence {
     static let modelTypes: [any PersistentModel.Type] = [
         StudyDocument.self, NoteFolder.self, Deck.self, Flashcard.self,
         PracticeSentence.self, ChatSession.self, WordEntry.self, StudyDay.self,
+        HanjaCharacter.self,
     ]
 
     static var schema: Schema { Schema(modelTypes) }

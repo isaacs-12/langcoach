@@ -1,16 +1,20 @@
 import SwiftData
 import SwiftUI
 
-/// Sidebar selection: a single deck, or the cross-deck "All Decks" pool.
+/// Sidebar selection: a single deck, the cross-deck "All Decks" pool, or (in
+/// Hanja mode) the roots those decks share.
 private enum DeckSelection: Hashable {
     case all
     case deck(Deck)
+    case roots
 }
 
 struct FlashcardsView: View {
     @Environment(\.modelContext) private var context
     @Environment(AppNavigator.self) private var navigator
     @Query private var storedDecks: [Deck]
+    @Query private var hanjaRecords: [HanjaCharacter]
+    @AppStorage(HanjaMode.key) private var hanjaMode = false
 
     /// Decks newest first by when their material was taught: a lesson deck by
     /// its lesson's date, any other deck by when it was made.
@@ -49,6 +53,12 @@ struct FlashcardsView: View {
         }
         .sessionCover(item: $drilling) { request in
             DrillSessionView(request: request)
+        }
+        .onChange(of: hanjaMode) { _, on in
+            if !on {
+                if selection == .roots { selection = .all }
+                if pushedDeck == .roots { pushedDeck = nil }
+            }
         }
         .alert("New deck", isPresented: $creatingDeck) {
             TextField("Deck name", text: $newDeckName)
@@ -128,6 +138,12 @@ struct FlashcardsView: View {
             DeckDetailView(deck: deck, allCards: allCards,
                            onStudy: { studying = $0 }, onDrill: { drilling = $0 })
                 .id(deck.persistentModelID)
+        case .roots:
+            if hanjaMode {
+                RootsView()
+            } else {
+                AllDecksDetailView(cards: allCards, onStudy: { studying = $0 }, onDrill: { drilling = $0 })
+            }
         }
     }
 
@@ -143,6 +159,25 @@ struct FlashcardsView: View {
                     if due > 0 { dueBadge(due) }
                 }
                 .padding(.vertical, 3)
+            }
+            if hanjaMode {
+                row(for: .roots, selecting: selecting) {
+                    HStack {
+                        Label {
+                            Text("Roots")
+                        } icon: {
+                            Text(hanja: "字")
+                                .font(.system(size: 15, weight: .bold, design: .serif))
+                                .foregroundStyle(Theme.accent)
+                        }
+                        .font(.body.weight(.medium))
+                        Spacer()
+                        let due = RootQueue.due(index: HanjaIndex(HanjaStore.rootWords(allCards)),
+                                                records: HanjaStore.records(hanjaRecords)).count
+                        if due > 0 { dueBadge(due) }
+                    }
+                    .padding(.vertical, 3)
+                }
             }
         }
         Section("Decks") {

@@ -62,6 +62,7 @@ struct ContentView: View {
     @Environment(Coach.self) private var coach
     @Environment(AppNavigator.self) private var navigator
     @Environment(SyncMonitor.self) private var syncMonitor
+    @Environment(\.modelContext) private var modelContext
     @AppStorage(DeveloperMode.key) private var developerMode = false
     @State private var unlock = DeveloperModeUnlock()
     @State private var developerModeNotice: String?
@@ -84,7 +85,7 @@ struct ContentView: View {
         .onAppear {
             if coach.shouldAutoShowSetup { coach.isShowingSetup = true }
             #if DEBUG
-            DevLaunchHooks.run(coach: coach, navigator: navigator)
+            DevLaunchHooks.run(coach: coach, navigator: navigator, context: modelContext)
             #endif
         }
         // Hidden developer mode: Today ⇄ Library, 4 switches within 2 seconds.

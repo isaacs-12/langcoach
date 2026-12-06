@@ -402,6 +402,26 @@ private struct PracticeSettingsSections: View {
                  ? "Speech uses the Korean voice on this device and works offline. For a more natural voice, download an Enhanced or Premium Korean voice in system Settings ▸ Accessibility ▸ Spoken Content."
                  : "No Korean voice is installed. Add one in system Settings ▸ Accessibility ▸ Spoken Content ▸ Voices to hear cards and numbers read aloud.")
         }
+        HanjaSettingsSection()
+    }
+}
+
+/// The Hanja mode switch. Off by default: with it off, hanja appears nowhere.
+private struct HanjaSettingsSection: View {
+    @AppStorage(HanjaMode.key) private var hanjaMode = false
+    @Environment(NoteProcessor.self) private var processor
+
+    var body: some View {
+        Section {
+            Toggle("Show hanja", isOn: $hanjaMode)
+                .onChange(of: hanjaMode) { _, on in
+                    if on { processor.annotateHanjaPending() }
+                }
+        } header: {
+            Text("Hanja")
+        } footer: {
+            Text("Shows the Chinese characters behind Sino-Korean words — in word lookups and on the back of flashcards — and adds Roots to Flashcards, for studying the characters your words share. Hanja is looked up with your AI provider.")
+        }
     }
 }
 

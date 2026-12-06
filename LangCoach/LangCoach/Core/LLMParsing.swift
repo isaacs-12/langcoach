@@ -72,11 +72,16 @@ struct WordDefinition: Hashable, Sendable {
     var partOfSpeech: String
     var meaning: String
     var note: String
+    /// The dictionary form with hanja in place of its Sino-Korean syllables
+    /// (see `Hanja`): "" for a native word, nil when hanja wasn't looked up.
+    var hanja: String? = nil
+    /// What each character in `hanja` means, as the model described them.
+    var characters: [HanjaCharInfo] = []
 }
 
 extension WordDefinition: Decodable {
     private enum CodingKeys: String, CodingKey {
-        case word, dictionaryForm, reading, partOfSpeech, meaning, note
+        case word, dictionaryForm, reading, partOfSpeech, meaning, note, hanja, characters
     }
 
     init(from decoder: Decoder) throws {
@@ -88,6 +93,8 @@ extension WordDefinition: Decodable {
         partOfSpeech = str(.partOfSpeech)
         meaning = str(.meaning)
         note = str(.note)
+        hanja = try? c.decode(String.self, forKey: .hanja)
+        characters = (try? c.decode([LossyCharInfo].self, forKey: .characters))?.compactMap(\.value) ?? []
     }
 }
 

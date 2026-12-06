@@ -7,6 +7,7 @@ struct VocabExtractionSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @Environment(Coach.self) private var coach
+    @Environment(NoteProcessor.self) private var processor
     @Query(sort: \Deck.createdAt, order: .reverse) private var decks: [Deck]
 
     @State private var phase: Phase = .idle
@@ -228,6 +229,8 @@ struct VocabExtractionSheet: View {
         }
         try? context.save()
         lastDeckData = DeckMemory.data(for: deck)
+        // In Hanja mode the new cards get their hanja in the background.
+        processor.annotateHanjaPending()
         dismiss()
     }
 }

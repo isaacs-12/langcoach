@@ -22,6 +22,8 @@ struct TodayView: View {
     @Query(sort: \ChatSession.updatedAt, order: .reverse) private var chats: [ChatSession]
 
     @AppStorage("dailyGoal") private var dailyGoal = 30
+    @AppStorage(HanjaMode.key) private var hanjaMode = false
+    @Query private var hanjaRecords: [HanjaCharacter]
 
     @State private var studying: StudyRequest?
     @State private var drilling: DrillRequest?
@@ -29,6 +31,7 @@ struct TodayView: View {
     @State private var showingOfflineInfo = false
     /// iOS: the lesson whose targeted review is pushed (macOS opens a window).
     @State private var reviewingLesson: StudyDocument?
+    @State private var openCharacter: HanjaRoute?
 
     /// The most recent lesson by when it was written (Drive creation date).
     private var latestLesson: StudyDocument? {
@@ -52,6 +55,7 @@ struct TodayView: View {
             VStack(alignment: .leading, spacing: 22) {
                 header
                 if let lesson = latestLesson { latestLessonCard(lesson) }
+                if let root = rootToLearn { rootCard(root) }
                 LazyVGrid(columns: columns, spacing: 12) {
                     actionTile("Review", detail: dueCards.isEmpty ? "Nothing due" : "\(dueCards.count) due",
                                icon: "rectangle.on.rectangle.angled.fill", highlighted: !dueCards.isEmpty) {
@@ -106,12 +110,55 @@ struct TodayView: View {
         .navigationDestination(item: $reviewingLesson) { doc in
             TargetedReviewView(doc: doc)
         }
+        .sheet(item: $openCharacter) { HanjaCharacterSheet(character: $0.character) }
     }
 
     // MARK: - Latest lesson
 
     /// The newest class note, front and centre: a one-tap way to practise what
     /// was just covered, without digging through years of notes.
+    // MARK: - Root to learn
+
+    /// Hanja mode: the most-used root the learner hasn't studied yet — shown
+    /// only once a character is in two or more of their words.
+    private var rootToLearn: (record: HanjaCharacter, words: [RootWord])? {
+        guard hanjaMode else { return nil }
+        let index = HanjaIndex(HanjaStore.rootWords(cards))
+        let known = HanjaStore.records(hanjaRecords)
+        guard let character = index.roots.first(where: { known[$0]?.isNew ?? false }),
+              let record = known[character] else { return nil }
+        return (record, index.words(for: character))
+    }
+
+    private func rootCard(_ root: (record: HanjaCharacter, words: [RootWord])) -> some View {
+        Button { openCharacter = HanjaRoute(character: root.record.character) } label: {
+            HStack(spacing: 14) {
+                Text(hanja: root.record.character)
+                    .font(.system(size: 38, weight: .bold, design: .serif))
+                    .frame(width: 62, height: 62)
+                    .background(.background, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Root to learn".uppercased())
+                        .font(.caption2.weight(.bold))
+                        .tracking(0.5)
+                        .foregroundStyle(Theme.accentSoft)
+                    Text([root.record.reading, root.record.shortGloss].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.headline)
+                    Text("In \(root.words.count) of your words: \(root.words.prefix(5).map(\.korean).joined(separator: ", "))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+            }
+            .padding(14)
+            .background(Theme.accentSoft.opacity(0.10), in: RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
     private func latestLessonCard(_ lesson: StudyDocument) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
@@ -425,6 +472,8 @@ struct TodayView: View {
 /// reachable from Today and Flashcards on iOS.
 struct DrillsHubView: View {
     @Query private var cards: [Flashcard]
+    @AppStorage(HanjaMode.key) private var hanjaMode = false
+    @State private var rootDrill: RootDrillRequest?
 
     @State private var kinds: Set<DrillKind> = [.meaningChoice, .koreanChoice]
     @State private var length = 12
@@ -489,6 +538,16 @@ struct DrillsHubView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.large)
+                    if hanjaMode {
+                        Button {
+                            rootDrill = RootDrillRequest()
+                        } label: {
+                            Label("Root drill", systemImage: "character.book.closed")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
+                    }
                 }
                 .frame(maxWidth: 460)
             }
@@ -500,6 +559,7 @@ struct DrillsHubView: View {
         .navigationTitle("Drills")
         .sessionCover(item: $drilling) { DrillSessionView(request: $0) }
         .sessionCover(item: $numbers) { _ in NumberTrainerView() }
+        .sessionCover(item: $rootDrill) { _ in RootDrillView() }
     }
 
     private func start() {

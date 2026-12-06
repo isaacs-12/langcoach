@@ -14,6 +14,10 @@ final class WordEntry {
     var meaning: String = ""
     var note: String = ""
     var createdAt: Date = Date()
+    /// The dictionary form with hanja (see `Flashcard.hanja`).
+    var hanja: String = ""
+    /// Whether `hanja` has been looked up (so "" means native, not unknown).
+    var hanjaChecked: Bool = false
 
     init(_ definition: WordDefinition, word: String) {
         self.word = word
@@ -22,11 +26,14 @@ final class WordEntry {
         self.partOfSpeech = definition.partOfSpeech
         self.meaning = definition.meaning
         self.note = definition.note
+        self.hanja = definition.hanja ?? ""
+        self.hanjaChecked = definition.hanja != nil
     }
 
     var definition: WordDefinition {
         WordDefinition(word: word, dictionaryForm: dictionaryForm, reading: reading,
-                       partOfSpeech: partOfSpeech, meaning: meaning, note: note)
+                       partOfSpeech: partOfSpeech, meaning: meaning, note: note,
+                       hanja: hanjaChecked ? hanja : nil)
     }
 }
 
