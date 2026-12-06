@@ -32,6 +32,7 @@ struct TappableKoreanText: View {
     var source: PracticeSource? = nil
 
     @Environment(Coach.self) private var coach
+    @Environment(NoteProcessor.self) private var processor
     @Environment(\.modelContext) private var modelContext
 
     @State private var openIndex: Int?
@@ -119,8 +120,9 @@ struct TappableKoreanText: View {
         // Already resolved for this bubble.
         if case .loaded = lookups[index] { return }
         // The personal dictionary answers instantly, and offline.
-        if let cached = cachedDefinition(for: word) {
-            lookups[index] = .loaded(cached)
+        if let entry = cachedEntry(for: word) {
+            lookups[index] = .loaded(entry.definition)
+            fillHanja(entry, at: index)
             return
         }
         guard coach.canUseAI else {
@@ -135,6 +137,7 @@ struct TappableKoreanText: View {
         Task {
             do {
                 let def = try await coach.defineWord(word, in: sentence)
+                HanjaStore.upsert(def.characters, in: modelContext)
                 modelContext.insert(WordEntry(def, word: word))
                 try? modelContext.save()
                 lookups[index] = .loaded(def)
@@ -144,13 +147,29 @@ struct TappableKoreanText: View {
         }
     }
 
-    private func cachedDefinition(for word: String) -> WordDefinition? {
+    /// In Hanja mode, a word saved in the dictionary before hanja was looked up
+    /// gets its hanja now; the peek fills in when it arrives.
+    private func fillHanja(_ entry: WordEntry, at index: Int) {
+        guard HanjaMode.isEnabled, !entry.hanjaChecked, coach.canUseCloudAI else { return }
+        let root = entry.dictionaryForm.isEmpty ? entry.word : entry.dictionaryForm
+        Task {
+            guard let annotation = try? await coach.annotateHanja([root]).first else { return }
+            HanjaStore.upsert(annotation.characters, in: modelContext)
+            let readings = HanjaStore.readings(in: modelContext, adding: annotation.characters)
+            entry.hanja = Hanja.align(korean: root, hanja: annotation.hanja, readings: readings)
+            entry.hanjaChecked = true
+            try? modelContext.save()
+            if case .loaded = lookups[index] { lookups[index] = .loaded(entry.definition) }
+        }
+    }
+
+    private func cachedEntry(for word: String) -> WordEntry? {
         var descriptor = FetchDescriptor<WordEntry>(
             predicate: #Predicate { $0.word == word },
             sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
         )
         descriptor.fetchLimit = 1
-        return (try? modelContext.fetch(descriptor))?.first?.definition
+        return (try? modelContext.fetch(descriptor))?.first
     }
 
     /// Saves a looked-up word as a flashcard in the deck the user picked. Skips
@@ -170,8 +189,12 @@ struct TappableKoreanText: View {
             notes: def.note,
             deck: deck
         )
+        // A lookup done in Hanja mode already knows the hanja.
+        card.hanja = def.hanja ?? ""
+        card.hanjaChecked = def.hanja != nil
         modelContext.insert(card)
         try? modelContext.save()
+        if !card.hanjaChecked { processor.annotateHanjaPending() }
     }
 
     /// Strips leading/trailing punctuation so "먹었어요?" looks up as "먹었어요".
@@ -193,16 +216,39 @@ struct WordDefinitionPopover: View {
     var savedToDeck: String? = nil
     var onSave: ((WordDefinition, Deck) -> Void)? = nil
 
+    @AppStorage(HanjaMode.key) private var hanjaMode = false
+    /// A character opened from the hanja line, shown in place of the word.
+    @State private var focusedCharacter: String?
+
     var body: some View {
         Group {
-            switch state {
-            case .loading: loadingView
-            case .loaded(let def): loadedView(def)
-            case .failed(let message): failedView(message)
+            if let focusedCharacter {
+                characterPage(focusedCharacter)
+            } else {
+                switch state {
+                case .loading: loadingView
+                case .loaded(let def): loadedView(def)
+                case .failed(let message): failedView(message)
+                }
             }
         }
         .padding(16)
-        .popoverCardWidth(270)
+        .popoverCardWidth(focusedCharacter == nil ? 270 : 340)
+    }
+
+    /// A character's page inside the peek, with a way back to the word —
+    /// opening another sheet from a popover isn't reliable on every platform.
+    private func characterPage(_ character: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button { focusedCharacter = nil } label: {
+                Label(word, systemImage: "chevron.left").font(.callout.weight(.medium))
+            }
+            .buttonStyle(.borderless)
+            ViewThatFits(in: .vertical) {
+                HanjaCharacterView(character: character)
+                ScrollView { HanjaCharacterView(character: character) }
+            }
+        }
     }
 
     private var loadingView: some View {
@@ -242,6 +288,9 @@ struct WordDefinitionPopover: View {
                 (Text(Image(systemName: "arrow.turn.down.right")) + Text("  from ") + Text(word).fontWeight(.medium))
                     .font(.caption)
                     .foregroundStyle(.tertiary)
+            }
+            if hanjaMode, let hanja = def.hanja, !hanja.isEmpty {
+                HanjaLine(hanja: hanja) { focusedCharacter = $0 }
             }
             Divider()
             if !def.meaning.isEmpty {

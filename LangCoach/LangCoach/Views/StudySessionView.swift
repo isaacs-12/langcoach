@@ -262,8 +262,10 @@ struct StudySessionView: View {
     @AppStorage("study.answerIn") private var answerIn: AnswerSide = .english
     @AppStorage("study.typeAnswers") private var typeAnswers = false
     @AppStorage("study.autoSpeak") private var autoSpeak = false
+    @AppStorage(HanjaMode.key) private var hanjaMode = false
     @State private var typed = ""
     @State private var typedResult: AnswerChecker.Result?
+    @State private var openCharacter: HanjaRoute?
     @FocusState private var typingFocused: Bool
 
     var body: some View {
@@ -302,6 +304,7 @@ struct StudySessionView: View {
         .sheetFrame(width: 620, height: 540)
         .background(PracticeBackground())
         .onAppear(perform: startSession)
+        .sheet(item: $openCharacter) { HanjaCharacterSheet(character: $0.character) }
     }
 
     private var currentCard: Flashcard? {
@@ -376,6 +379,12 @@ struct StudySessionView: View {
                     .font(.title2)
                     .foregroundStyle(Theme.accent)
                     .multilineTextAlignment(.center)
+                // Hanja only after the reveal: on the front it would give the
+                // answer away (or stand in for recalling it).
+                if hanjaMode, !card.hanja.isEmpty {
+                    HanjaLine(hanja: card.hanja) { openCharacter = HanjaRoute(character: $0) }
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if !card.example.isEmpty {
                     Text(card.example)
                         .font(.callout).italic()

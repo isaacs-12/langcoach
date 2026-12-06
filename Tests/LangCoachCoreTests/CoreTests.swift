@@ -431,3 +431,149 @@ final class LessonChronologyTests: XCTestCase {
         XCTAssertTrue(LessonChronology.olderFirst((day(10), day(1)), (day(10), day(2))))
     }
 }
+
+final class HanjaTests: XCTestCase {
+    let readings = ["學": "학", "校": "교", "生": "생", "先": "선", "大": "대", "日": "일",
+                    "來": "래", "女": "녀", "子": "자", "比": "비", "率": "률", "工": "공", "夫": "부",
+                    "虐": "학", "待": "대", "鶴": "학", "科": "과"]
+
+    func testIsHanja() {
+        XCTAssertTrue(Hanja.isHanja("學"))
+        XCTAssertFalse(Hanja.isHanja("학"))
+        XCTAssertFalse(Hanja.isHanja("a"))
+        XCTAssertEqual(Hanja.characters(in: "日曜日"), ["日", "曜"])
+    }
+
+    func testInitialSoundRule() {
+        XCTAssertEqual(Hanja.initialForm("녀"), "여")
+        XCTAssertEqual(Hanja.initialForm("력"), "역")
+        XCTAssertEqual(Hanja.initialForm("래"), "내")
+        XCTAssertEqual(Hanja.initialForm("리"), "이")
+        XCTAssertEqual(Hanja.initialForm("학"), "학")
+        XCTAssertTrue(Hanja.syllable("내", matches: "래"))
+        XCTAssertTrue(Hanja.syllable("율", matches: "률"))
+        XCTAssertFalse(Hanja.syllable("학", matches: "교"))
+    }
+
+    func testAlignFullForm() {
+        XCTAssertEqual(Hanja.align(korean: "학교", hanja: "學校", readings: readings), "學校")
+        XCTAssertEqual(Hanja.align(korean: "선생님", hanja: "先生님", readings: readings), "先生님")
+    }
+
+    func testAlignFitsAPartialAnswer() {
+        XCTAssertEqual(Hanja.align(korean: "공부하다", hanja: "工夫", readings: readings), "工夫하다")
+        XCTAssertEqual(Hanja.align(korean: "선생님", hanja: "先生", readings: readings), "先生님")
+    }
+
+    func testAlignAppliesTheInitialSoundRule() {
+        XCTAssertEqual(Hanja.align(korean: "내일", hanja: "來日", readings: readings), "來日")
+        XCTAssertEqual(Hanja.align(korean: "여자", hanja: "女子", readings: readings), "女子")
+        XCTAssertEqual(Hanja.align(korean: "비율", hanja: "比率", readings: readings), "比率")
+    }
+
+    func testAlignRejectsHanjaThatDoesNotFit() {
+        // Wrong character for the sound, unknown reading, native word, junk.
+        XCTAssertEqual(Hanja.align(korean: "학교", hanja: "學生", readings: readings), "")
+        XCTAssertEqual(Hanja.align(korean: "학교", hanja: "學佼", readings: readings), "")
+        XCTAssertEqual(Hanja.align(korean: "사랑", hanja: "", readings: readings), "")
+        XCTAssertEqual(Hanja.align(korean: "학교", hanja: "學校學", readings: readings), "")
+    }
+
+    func testAlignToleratesDecoration() {
+        XCTAssertEqual(Hanja.align(korean: "학교", hanja: " 學校 (hakgyo)", readings: readings), "學校")
+    }
+
+    func testAnnotationDecodingIsTolerant() {
+        let raw = """
+        Here you go:
+        ```json
+        [{"word": "학교", "hanja": "學校", "characters": [
+            {"hanja": "學", "reading": "학", "meaning": "배울", "english": "learn"},
+            {"character": "校", "reading": "교"},
+            {"hanja": "not a character"}]},
+         {"word": "사랑", "hanja": ""},
+         {"hanja": "missing word"}]
+        ```
+        """
+        let batch = HanjaAnnotation.decodeBatch(raw)
+        XCTAssertEqual(batch.count, 3)
+        XCTAssertEqual(batch[0].characters.map(\.hanja), ["學", "校"])
+        XCTAssertEqual(batch[0].characters[0].meaning, "배울")
+        XCTAssertEqual(batch[1].hanja, "")
+        XCTAssertEqual(batch[2].word, "")
+    }
+
+    func testDefinitionDecodesHanjaOnlyWhenPresent() throws {
+        let with = try XCTUnwrap(LLMJSON.decode(WordDefinition.self, from: #"{"dictionaryForm": "학교", "hanja": "學校", "characters": [{"hanja": "學", "reading": "학"}]}"#))
+        XCTAssertEqual(with.hanja, "學校")
+        XCTAssertEqual(with.characters.count, 1)
+        let without = try XCTUnwrap(LLMJSON.decode(WordDefinition.self, from: #"{"dictionaryForm": "학교"}"#))
+        XCTAssertNil(without.hanja)
+    }
+
+    private func word(_ korean: String, _ hanja: String, _ english: String = "") -> RootWord {
+        RootWord(id: korean, korean: korean, english: english.isEmpty ? korean + " meaning" : english, hanja: hanja)
+    }
+
+    private var sampleWords: [RootWord] {
+        [word("학교", "學校", "school"), word("학생", "學生", "student"), word("대학교", "大學校", "university"),
+         word("생일", "生日", "birthday"), word("학대", "虐待", "abuse"), word("학", "鶴", "crane"),
+         word("사랑", "", "love"), word("과학", "科學", "science")]
+    }
+
+    func testIndexFindsRootsAndSingles() {
+        let index = HanjaIndex(sampleWords)
+        XCTAssertEqual(index.roots.first, "學")
+        XCTAssertEqual(index.words(for: "學").map(\.korean), ["학교", "학생", "대학교", "과학"])
+        XCTAssertTrue(index.roots.contains("校"))
+        XCTAssertTrue(index.roots.contains("生"))
+        XCTAssertTrue(index.seenOnce.contains("鶴"))
+        XCTAssertFalse(index.seenOnce.contains("學"))
+    }
+
+    func testSoundAlikesUseADifferentCharacter() {
+        let index = HanjaIndex(sampleWords)
+        let alikes = index.soundAlikes(of: "學", reading: "학")
+        XCTAssertEqual(Set(alikes.map(\.word.korean)), ["학대", "학"])
+        XCTAssertEqual(alikes.first { $0.word.korean == "학대" }?.character, "虐")
+        XCTAssertEqual(HanjaIndex.syllable(of: "學", in: word("대학교", "大學校")), "학")
+    }
+
+    func testSharedRootQuestionUsesSameSoundTraps() throws {
+        var rng = SeededRNG(7)
+        let index = HanjaIndex(sampleWords)
+        let q = try XCTUnwrap(RootDrill.sharedRoot(id: 0, word: word("학교", "學校", "school"),
+                                                   character: "學", index: index, using: &rng))
+        XCTAssertEqual(q.syllable, "학")
+        let correct = q.options[q.correctIndex].word
+        XCTAssertTrue(correct.hanja.contains("學"))
+        XCTAssertNotEqual(correct.korean, "학교")
+        let wrong = q.options.enumerated().filter { $0.offset != q.correctIndex }.map(\.element.word.korean)
+        XCTAssertTrue(wrong.contains("학대") && wrong.contains("학"))
+        XCTAssertFalse(wrong.contains { index.words(for: "學").map(\.korean).contains($0) })
+    }
+
+    func testMeaningQuestionHasTheRightAnswerOnce() throws {
+        var rng = SeededRNG(3)
+        let index = HanjaIndex(sampleWords)
+        let q = try XCTUnwrap(RootDrill.meaningFromRoots(id: 0, word: word("생일", "生日", "birthday"),
+                                                         index: index, using: &rng))
+        XCTAssertEqual(q.options[q.correctIndex].title, "birthday")
+        XCTAssertEqual(q.options.filter { $0.title == "birthday" }.count, 1)
+        XCTAssertEqual(q.options.count, RootDrill.optionCount)
+    }
+
+    func testSessionMixesKindsAndNeverRepeatsAWord() {
+        var rng = SeededRNG(11)
+        let session = RootDrill.makeSession(words: sampleWords, count: 6, using: &rng)
+        XCTAssertFalse(session.isEmpty)
+        XCTAssertEqual(Set(session.map(\.word.korean)).count, session.count)
+        XCTAssertTrue(session.contains { $0.kind == .sharedRoot })
+        XCTAssertTrue(session.contains { $0.kind == .meaningFromRoots })
+    }
+
+    func testSessionIsEmptyWithoutEnoughWords() {
+        var rng = SeededRNG(1)
+        XCTAssertTrue(RootDrill.makeSession(words: [word("학교", "學校")], count: 5, using: &rng).isEmpty)
+    }
+}

@@ -14,6 +14,11 @@ final class Flashcard {
     var createdAt: Date = Date()
     /// Whether the user has starred this card for focused study.
     var isStarred: Bool = false
+    /// The Korean with hanja in place of its Sino-Korean syllables ("學校",
+    /// "先生님"); "" for a native word or before it's been looked up.
+    var hanja: String = ""
+    /// Whether `hanja` has been looked up (so "" means native, not unknown).
+    var hanjaChecked: Bool = false
 
     // MARK: SM-2 scheduling state
     var dueDate: Date = Date()
@@ -97,6 +102,12 @@ final class Flashcard {
     /// Record a review, moving the card to its next due date.
     func review(_ grade: ReviewGrade, now: Date = .now) {
         srsState = SRS.next(grade, from: srsState, now: now)
+    }
+
+    /// A detached value copy for working out shared hanja roots.
+    var rootWord: RootWord {
+        RootWord(id: "\(persistentModelID.hashValue)", korean: korean.trimmingCharacters(in: .whitespaces),
+                 english: english, hanja: hanja)
     }
 
     /// A detached value copy for drill generation.

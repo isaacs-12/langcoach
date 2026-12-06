@@ -48,6 +48,7 @@ struct AppServices {
     /// the foreground, and when the network comes back.
     func refresh() {
         processor.distillPending()
+        processor.annotateHanjaPending()
         Task { await driveSync.syncIfStale() }
     }
 }
