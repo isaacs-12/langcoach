@@ -206,6 +206,7 @@ struct ContentView: View {
             .id(navigator.section)
         }
         .frame(minWidth: 900, minHeight: 600)
+        .bringsWindowForward(on: navigator.revealCount)
         .sheet(isPresented: $updater.showSheet) { UpdateSheetView() }
         .task { await updater.checkAtLaunch() }
         .onChange(of: navigator.showingSettings) { _, show in

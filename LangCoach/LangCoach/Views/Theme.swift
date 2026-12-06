@@ -410,6 +410,46 @@ struct AIStatusBanner: View {
     }
 }
 
+/// An equal-width action tile — icon over a short label — for a row of a
+/// screen's main actions on a phone (like the Contacts / Maps action bar).
+/// Give the label a `Label`; `prominent` fills it with the accent.
+struct ActionTileStyle: ButtonStyle {
+    var prominent = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        Tile(configuration: configuration, prominent: prominent)
+    }
+
+    private struct Tile: View {
+        let configuration: Configuration
+        let prominent: Bool
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            configuration.label
+                .labelStyle(TileLabelStyle())
+                .foregroundStyle(prominent ? AnyShapeStyle(.white) : AnyShapeStyle(Theme.accent))
+                .frame(maxWidth: .infinity, minHeight: 58)
+                .background(
+                    prominent ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.accent.opacity(0.1)),
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
+                .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.4)
+                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+    }
+
+    private struct TileLabelStyle: LabelStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            VStack(spacing: 5) {
+                configuration.icon.font(.system(size: 18, weight: .medium)).frame(height: 20)
+                configuration.title.font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.85)
+            }
+            .padding(.horizontal, 6)
+        }
+    }
+}
+
 /// A pill-shaped chip button. Filled with the accent when selected.
 struct ChipStyle: ButtonStyle {
     var selected: Bool

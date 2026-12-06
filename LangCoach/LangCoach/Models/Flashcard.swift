@@ -28,6 +28,9 @@ final class Flashcard {
     var lastReviewed: Date? = nil
 
     var deck: Deck? = nil
+    /// The lesson this card was extracted from, or nil for cards made by hand.
+    /// Kept when the card moves deck. Inverse of `StudyDocument.flashcards`.
+    var sourceDocument: StudyDocument? = nil
 
     init(
         korean: String,
@@ -36,6 +39,7 @@ final class Flashcard {
         example: String = "",
         notes: String = "",
         deck: Deck? = nil,
+        sourceDocument: StudyDocument? = nil,
         createdAt: Date = .now
     ) {
         self.korean = korean
@@ -44,8 +48,28 @@ final class Flashcard {
         self.example = example
         self.notes = notes
         self.deck = deck
+        self.sourceDocument = sourceDocument
         self.createdAt = createdAt
         self.dueDate = createdAt
+    }
+
+    /// When this card's material was taught: its lesson's date, or when it was made.
+    var sortDate: Date {
+        LessonChronology.cardDate(lesson: sourceDocument?.lessonDate, created: createdAt)
+    }
+
+    /// Cards ordered by `sortDate`, newest first (ties: newest made first).
+    static func newestFirst(_ cards: [Flashcard]) -> [Flashcard] {
+        cards.map { (card: $0, key: (date: $0.sortDate, created: $0.createdAt)) }
+            .sorted { LessonChronology.newerFirst($0.key, $1.key) }
+            .map(\.card)
+    }
+
+    /// Cards ordered by `sortDate`, oldest first — natural reading order.
+    static func oldestFirst(_ cards: [Flashcard]) -> [Flashcard] {
+        cards.map { (card: $0, key: (date: $0.sortDate, created: $0.createdAt)) }
+            .sorted { LessonChronology.olderFirst($0.key, $1.key) }
+            .map(\.card)
     }
 
     /// Never successfully reviewed and never lapsed — i.e. truly unseen. (A card

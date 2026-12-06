@@ -68,6 +68,7 @@ struct NoteReaderView: View {
                     .help(showMemory ? "Hide the distilled study memory" : "Show the distilled study memory")
                 }
                 fontControls
+                LessonDecksButton(doc: doc)
                 Button {
                     extracting = true
                 } label: {

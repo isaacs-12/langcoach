@@ -29,16 +29,19 @@ struct NoteDetailView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.large)
                 .help("Open this note in its own reader window")
-                reviewButton.controlSize(.large)
-                extractButton.controlSize(.large)
+                reviewButton.buttonStyle(.bordered).controlSize(.large)
+                LessonDecksButton(doc: doc).controlSize(.large)
+                extractButton.buttonStyle(.borderedProminent).tint(Theme.accent).controlSize(.large)
             }
             .padding()
             Divider()
             #else
-            HStack(spacing: 10) {
-                reviewButton
-                extractButton
-                Spacer(minLength: 0)
+            // Equal-width tiles: room for full labels on any phone, and the
+            // row reads as one bar rather than mismatched pills.
+            HStack(spacing: 8) {
+                reviewButton.buttonStyle(ActionTileStyle())
+                LessonDecksButton(doc: doc, tile: true)
+                extractButton.buttonStyle(ActionTileStyle(prominent: true))
             }
             .padding(.horizontal)
             .padding(.vertical, 10)
@@ -83,7 +86,6 @@ struct NoteDetailView: View {
         } label: {
             Label("Review lesson", systemImage: "graduationcap")
         }
-        .buttonStyle(.bordered)
         .help("Practice conversation and translation focused on this lesson")
     }
 
@@ -93,8 +95,6 @@ struct NoteDetailView: View {
         } label: {
             Label("Extract vocab", systemImage: "sparkles")
         }
-        .buttonStyle(.borderedProminent)
-        .tint(Theme.accent)
         .disabled(!coach.canUseAI)
     }
 

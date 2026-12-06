@@ -398,3 +398,36 @@ final class CorrectionCheckTests: XCTestCase {
         XCTAssertFalse(CorrectionCheck.containsHangul("(Start the conversation in Korean.)"))
     }
 }
+
+final class LessonChronologyTests: XCTestCase {
+    private func day(_ n: Int) -> Date { Date(timeIntervalSince1970: Double(n) * 86_400) }
+
+    func testCardDateUsesLessonWhenKnown() {
+        XCTAssertEqual(LessonChronology.cardDate(lesson: day(10), created: day(1_000)), day(10))
+        XCTAssertEqual(LessonChronology.cardDate(lesson: nil, created: day(1_000)), day(1_000))
+    }
+
+    func testLessonDeckSortsByItsLessonNotCreation() {
+        // Cards made years later from an old lesson stay with the old lesson.
+        let old = LessonChronology.deckDate(ownLesson: day(10), cardLessons: [day(10)], created: day(1_400))
+        let handMade = LessonChronology.deckDate(ownLesson: nil, cardLessons: [], created: day(500))
+        XCTAssertEqual(old, day(10))
+        XCTAssertEqual(handMade, day(500))
+        XCTAssertTrue(LessonChronology.newerFirst((handMade, day(500)), (old, day(1_400))))
+    }
+
+    func testLessonDeckTakesNewestLessonAmongItsCards() {
+        let date = LessonChronology.deckDate(ownLesson: day(10), cardLessons: [day(5), day(30)], created: day(1_400))
+        XCTAssertEqual(date, day(30))
+    }
+
+    func testHandMadeDeckIgnoresLessonCardsAddedToIt() {
+        let date = LessonChronology.deckDate(ownLesson: nil, cardLessons: [day(10)], created: day(500))
+        XCTAssertEqual(date, day(500))
+    }
+
+    func testTiesBreakByCreation() {
+        XCTAssertTrue(LessonChronology.newerFirst((day(10), day(2)), (day(10), day(1))))
+        XCTAssertTrue(LessonChronology.olderFirst((day(10), day(1)), (day(10), day(2))))
+    }
+}
