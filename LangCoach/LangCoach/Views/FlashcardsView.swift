@@ -342,12 +342,19 @@ private struct DeckDetailView: View {
         }
     }
 
+    /// The deck's description — unless it's only the "From <lesson>" line
+    /// Extract vocab writes, which the lesson link below already says.
+    private var headerSubtitle: String {
+        if let lesson = deck.sourceDocument, deck.detail == "From \(lesson.title)" { return "" }
+        return deck.detail
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 16) {
                 PaneHeader(systemImage: "rectangle.stack.fill",
                            title: deck.name,
-                           subtitle: deck.detail) {
+                           subtitle: headerSubtitle) {
                     Button { addingCard = true } label: { Label("Add", systemImage: "plus") }
                         .buttonStyle(.bordered)
                         .controlSize(.large)
@@ -356,7 +363,7 @@ private struct DeckDetailView: View {
                 }
                 // Hand-made decks link their lesson cards one by one instead.
                 if deck.sourceDocument != nil {
-                    DeckLessonsStrip(lessons: deck.lessons)
+                    DeckLessonsStrip(lessons: deck.lessons, deckName: deck.name)
                 }
                 DeckStats(cards: deck.allCards)
             }

@@ -5,8 +5,9 @@ import SwiftUI
 /// there's one, a menu when its cards went to several. Hidden when there are none.
 struct LessonDecksButton: View {
     let doc: StudyDocument
-    /// "Cards" instead of "Flashcards", for a narrow row of buttons.
-    var compact = false
+    /// Drawn as an `ActionTileStyle` tile (the iPhone action bar) rather than a
+    /// bordered button.
+    var tile = false
 
     @Environment(AppNavigator.self) private var navigator
 
@@ -14,27 +15,33 @@ struct LessonDecksButton: View {
         let decks = doc.studyDecks
         let count = doc.allFlashcards.count
         if decks.count == 1, let deck = decks.first {
-            Button { navigator.show(deck) } label: { label(count) }
-                .buttonStyle(.bordered)
+            styled(Button { navigator.show(deck) } label: { label(count) })
                 .help("Open “\(deck.name)” in Flashcards")
         } else if decks.count > 1 {
-            Menu {
+            styled(Menu {
                 ForEach(decks) { deck in
                     Button(deck.name) { navigator.show(deck) }
                 }
             } label: {
                 label(count)
             }
-            .menuStyle(.button)
-            .buttonStyle(.bordered)
-            .fixedSize()
+            .menuStyle(.button))
             .help("Open a deck made from this lesson")
         }
     }
 
+    @ViewBuilder
+    private func styled(_ content: some View) -> some View {
+        if tile {
+            content.buttonStyle(ActionTileStyle())
+        } else {
+            content.buttonStyle(.bordered).fixedSize()
+        }
+    }
+
+    /// The card count, where there's room for it (not in a narrow tile).
     private func label(_ count: Int) -> some View {
-        let name = compact ? "Cards" : "Flashcards"
-        return Label(count > 0 ? "\(name) (\(count))" : name, systemImage: "rectangle.stack")
+        Label(count > 0 && !tile ? "Flashcards (\(count))" : "Flashcards", systemImage: "rectangle.stack")
     }
 }
 
@@ -42,6 +49,9 @@ struct LessonDecksButton: View {
 struct LessonLink: View {
     let doc: StudyDocument
     var compact = false
+    /// Replaces the lesson's title, e.g. "Open lesson" when the title is
+    /// already on screen as the deck's name.
+    var title: String? = nil
 
     @Environment(AppNavigator.self) private var navigator
 
@@ -49,7 +59,7 @@ struct LessonLink: View {
         Button { navigator.show(doc) } label: {
             HStack(spacing: 4) {
                 Image(systemName: "doc.text")
-                Text(doc.title).lineLimit(1)
+                Text(title ?? doc.title).lineLimit(1)
                 if !compact {
                     Text("· \(doc.lessonDate.formatted(date: .abbreviated, time: .omitted))")
                         .foregroundStyle(.secondary)
@@ -66,9 +76,13 @@ struct LessonLink: View {
 /// A row of links to every lesson a deck draws from.
 struct DeckLessonsStrip: View {
     let lessons: [StudyDocument]
+    var deckName = ""
 
     var body: some View {
-        if !lessons.isEmpty {
+        if lessons.count == 1, let lesson = lessons.first, lesson.title == deckName {
+            // The deck is named after its lesson: don't repeat the name.
+            LessonLink(doc: lesson, title: "Open lesson")
+        } else if !lessons.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 12) {
                     Text(lessons.count == 1 ? "From lesson" : "From lessons")
