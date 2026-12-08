@@ -174,8 +174,9 @@ class SQLiteStore:
 
     async def forget_device(self, token_hash: str) -> bool:
         return await self._tx(
-            lambda c: c.execute("DELETE FROM tokens WHERE token_hash = ?", (token_hash,)).rowcount
-            > 0
+            lambda c: (
+                c.execute("DELETE FROM tokens WHERE token_hash = ?", (token_hash,)).rowcount > 0
+            )
         )
 
     async def redeem(
