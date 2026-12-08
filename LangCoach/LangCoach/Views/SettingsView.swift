@@ -46,6 +46,7 @@ private struct AISettingsSections: View {
     @State private var saved = false
     @State private var signingIn: Task<Void, Never>?
     @State private var signInError: String?
+    @State private var confirmedAdult = AIConsent.isAdultConfirmed
 
     var body: some View {
         @Bindable var coach = coach
@@ -112,9 +113,15 @@ private struct AISettingsSections: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Button("Allow") { coach.grantConsent(for: coach.providerKind) }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+            let askAge = AIConsent.requiresAdult(coach.providerKind)
+            if askAge { AdultCheck(isOn: $confirmedAdult) }
+            Button("Allow") {
+                if askAge { AIConsent.confirmAdult() }
+                coach.grantConsent(for: coach.providerKind)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .disabled(askAge && !confirmedAdult)
         }
         .padding(.vertical, 4)
     }
@@ -297,6 +304,7 @@ private struct HostedAccountSection: View {
     @State private var inviteCode = ""
     @State private var working = false
     @State private var errorText: String?
+    @State private var confirmedAdult = AIConsent.isAdultConfirmed
 
     var body: some View {
         let hosted = coach.hosted
@@ -326,6 +334,7 @@ private struct HostedAccountSection: View {
                     TextField("Server address (https://…)", text: $account.baseURLOverride)
                         .urlInput()
                 }
+                AdultCheck(isOn: $confirmedAdult)
                 Button {
                     turnOn()
                 } label: {
@@ -335,7 +344,7 @@ private struct HostedAccountSection: View {
                         Text("Agree and turn on")
                     }
                 }
-                .disabled(working || hosted.baseURL == nil)
+                .disabled(working || hosted.baseURL == nil || !confirmedAdult)
                 // Invites (larger allowances for friends) are a maintainer tool.
                 if developerMode {
                     TextField("Invite code", text: $inviteCode)
@@ -376,6 +385,7 @@ private struct HostedAccountSection: View {
 
     private func turnOn() {
         errorText = nil
+        AIConsent.confirmAdult()
         working = true
         Task {
             defer { working = false }

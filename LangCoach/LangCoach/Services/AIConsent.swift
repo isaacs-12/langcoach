@@ -9,8 +9,25 @@ enum AIConsent {
     private static func key(_ kind: LLMProviderKind) -> String { "ai.consent.\(kind.rawValue)" }
 
     static func isGranted(for kind: LLMProviderKind) -> Bool {
-        kind == .onDevice || UserDefaults.standard.bool(forKey: key(kind))
+        if kind == .onDevice { return true }
+        return UserDefaults.standard.bool(forKey: key(kind)) && (!requiresAdult(kind) || isAdultConfirmed)
     }
+
+    // MARK: Age
+
+    /// Lang Coach Cloud runs on Google's Gemini API, whose terms bar services
+    /// likely to be used by people under 18, so turning it on asks the user to
+    /// confirm they're 18 or older. With their own key, a provider's age terms
+    /// are between the user and that provider; on-device has none.
+    static func requiresAdult(_ kind: LLMProviderKind) -> Bool { kind == .hosted }
+
+    private static let adultKey = "ai.confirmedAdult"
+
+    static var isAdultConfirmed: Bool { UserDefaults.standard.bool(forKey: adultKey) }
+
+    static func confirmAdult() { UserDefaults.standard.set(true, forKey: adultKey) }
+
+    static let adultNote = "Lang Coach Cloud is for people 18 and older, as Google's terms for Gemini require. Under 18? On-device AI works without it."
 
     static func grant(for kind: LLMProviderKind) {
         guard kind != .onDevice else { return }

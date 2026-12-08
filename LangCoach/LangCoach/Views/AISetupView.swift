@@ -22,6 +22,7 @@ struct AISetupView: View {
     @State private var connectedLabel: String?
     @State private var cloudWorking = false
     @State private var cloudError: String?
+    @State private var confirmedAdult = AIConsent.isAdultConfirmed
 
     private enum GeminiState: Equatable {
         case idle, checking, ok, failed(String)
@@ -121,11 +122,15 @@ struct AISetupView: View {
             highlighted: true
         ) {
             Text(AIConsent.disclosure(for: kind))
+            let askAge = AIConsent.requiresAdult(kind)
+            if askAge { AdultCheck(isOn: $confirmedAdult) }
             Button("Allow") {
+                if askAge { AIConsent.confirmAdult() }
                 coach.grantConsent(for: kind)
                 finish(kind.displayName)
             }
             .buttonStyle(.borderedProminent)
+            .disabled(askAge && !confirmedAdult)
         }
     }
 
@@ -145,10 +150,11 @@ struct AISetupView: View {
             Text(AIConsent.disclosure(for: .hosted))
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            AdultCheck(isOn: $confirmedAdult)
             HStack(spacing: 10) {
                 Button("Agree and turn on") { startCloud() }
                     .buttonStyle(.borderedProminent)
-                    .disabled(cloudWorking)
+                    .disabled(cloudWorking || !confirmedAdult)
                 if cloudWorking { ProgressView().controlSize(.small) }
             }
             if let cloudError {
@@ -159,6 +165,7 @@ struct AISetupView: View {
 
     private func startCloud() {
         cloudError = nil
+        AIConsent.confirmAdult()
         cloudWorking = true
         Task {
             defer { cloudWorking = false }
@@ -433,5 +440,21 @@ private struct OptionCard<Content: View>: View {
                 .strokeBorder(highlighted ? Theme.accent : Color.secondary.opacity(0.25),
                               lineWidth: highlighted ? 2 : 1)
         )
+    }
+}
+
+/// "I'm 18 or older", asked before Lang Coach Cloud is turned on or allowed
+/// (`AIConsent.requiresAdult`); the button it guards stays disabled until it's on.
+struct AdultCheck: View {
+    @Binding var isOn: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle("I'm 18 or older", isOn: $isOn)
+            Text(AIConsent.adultNote)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
