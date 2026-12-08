@@ -619,3 +619,16 @@ async def test_register_is_rate_limited_per_ip_and_per_day(harness: Harness, clo
 
         clock.advance(days=1)
         assert (await register(client, "192.0.2.10")).status_code == 200
+
+
+async def test_turning_cloud_off_forgets_the_device(harness: Harness) -> None:
+    async with harness.client(open_signup=True) as client:
+        token = (await register(client)).json()["token"]
+        assert (await client.post("/v1/chat", headers=bearer(token), json=chat_body())).is_success
+
+        gone = await client.delete("/v1/me", headers=bearer(token))
+        assert gone.status_code == 204
+        me = await client.get("/v1/me", headers=bearer(token))
+        assert (me.status_code, error(me)["code"]) == (401, "invalid_token")
+        again = await client.delete("/v1/me", headers=bearer(token))
+        assert again.status_code == 401

@@ -31,6 +31,9 @@ def _apply(data: dict[str, dict[str, Any]], path: str, op: str, values: dict[str
         raise RuntimeError(f"document already exists: {path}")
     if op == "update" and path not in data:
         raise RuntimeError(f"no document to update: {path}")
+    if op == "delete":
+        data.pop(path, None)
+        return
     doc = {} if op in ("create", "set") else dict(data.get(path, {}))
     for key, value in values.items():
         if isinstance(value, firestore.Increment):
@@ -106,6 +109,9 @@ class FakeBatch:
 
     def update(self, ref: FakeDocument, data: dict[str, Any]) -> None:
         self.writes.append((ref.path, "update", data))
+
+    def delete(self, ref: FakeDocument) -> None:
+        self.writes.append((ref.path, "delete", {}))
 
     def _commit(self) -> None:
         staged = dict(self._client.data)

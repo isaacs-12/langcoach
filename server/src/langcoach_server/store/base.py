@@ -34,6 +34,12 @@ class Store(Protocol):
         """Invalidate the invite's tokens and free its device slots, keeping the invite."""
         ...
 
+    async def forget_device(self, token_hash: str) -> bool:
+        """Delete one device's token and device name, freeing its slot (the user turned
+        Lang Coach Cloud off). Spend totals stay, so the caps still count what was used.
+        Returns False if there was no such token."""
+        ...
+
     async def redeem(
         self, code_hash: str, token_hash: str, device_name: str, now: datetime
     ) -> RedeemResult: ...

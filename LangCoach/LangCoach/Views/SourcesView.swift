@@ -2,6 +2,26 @@ import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Drive folder sync reads the whole Drive (`drive.readonly`, a restricted scope
+/// Google hasn't verified for this app), so it's offered only to people already
+/// using it, or in developer mode. Everyone else adds Drive notes with Import
+/// Files, through the Google Drive app or Google Drive for desktop.
+enum DriveOffer {
+    @MainActor
+    static func isOffered(auth: GoogleAuth, sync: DriveSync) -> Bool {
+        UserDefaults.standard.bool(forKey: DeveloperMode.key)
+            || auth.isSignedIn || auth.needsReconnect || sync.isLinked
+    }
+
+    static var importHint: String {
+        #if os(macOS)
+        "To add notes from Google Drive, use Import Files and open them from your Google Drive folder (Google Drive for desktop), or link that folder below to keep it in sync."
+        #else
+        "To add notes from Google Drive, use Import Files in the Library and pick them from Google Drive in the Files browser (it appears once the Google Drive app is installed)."
+        #endif
+    }
+}
+
 /// Human-readable Google Drive sync status, shared by every place that shows it.
 @MainActor
 enum DriveStatusText {
@@ -102,6 +122,7 @@ struct SourcesView: View {
     @State private var pickingLocalFolder = false
     #endif
 
+    @AppStorage(DeveloperMode.key) private var developerMode = false
     @State private var choosingDriveFolder = false
     @State private var errorText: String?
     @State private var signingIn = false
@@ -110,7 +131,11 @@ struct SourcesView: View {
         NavigationStack {
             Form {
                 iCloudSection
-                driveSection
+                if DriveOffer.isOffered(auth: googleAuth, sync: driveSync) || developerMode {
+                    driveSection
+                } else {
+                    driveImportHint
+                }
                 #if os(macOS)
                 localFolderSection
                 #endif
@@ -165,6 +190,16 @@ struct SourcesView: View {
     }
 
     // MARK: - Google Drive
+
+    private var driveImportHint: some View {
+        Section {
+            Text(DriveOffer.importHint)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        } header: {
+            Text("Google Drive")
+        }
+    }
 
     @ViewBuilder
     private var driveSection: some View {

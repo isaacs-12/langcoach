@@ -79,6 +79,18 @@ async def test_reset_devices_frees_slots(store: Store) -> None:
     assert await store.authenticate("t3") is not None
 
 
+async def test_forget_device_deletes_the_token_and_frees_its_slot(store: Store) -> None:
+    _, code = await _invite(store)  # two devices allowed
+    code_hash = security.hash_invite_code(code)
+    await store.redeem(code_hash, "t1", "d", T0)
+    await store.redeem(code_hash, "t2", "d", T0)
+    assert await store.forget_device("t1") is True
+    assert await store.forget_device("t1") is False
+    assert await store.authenticate("t1") is None
+    assert await store.authenticate("t2") is not None
+    assert (await store.redeem(code_hash, "t3", "d", T0)).status is RedeemStatus.OK
+
+
 async def test_set_caps_changes_only_what_is_given(store: Store) -> None:
     invite, code = await _invite(store, daily_micro=1, monthly_micro=2)
     await store.set_caps(invite.id, daily_micro=50, monthly_micro=None)

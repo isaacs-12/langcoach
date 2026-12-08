@@ -75,6 +75,7 @@ to the user.
 | `POST /v1/auth/register` `{device_name}` | `{token, label: "Free"}` (token shown once) | `403 signup_closed`, `429 rate_limited` |
 | `POST /v1/auth/redeem` `{invite_code, device_name}` | `{token, label}` (token shown once) | `404 invalid_invite`, `403 invite_revoked`, `409 device_limit`, `429 rate_limited` |
 | `GET /v1/me` (Bearer) | `{label, daily, monthly, models}` | `401 invalid_token` |
+| `DELETE /v1/me` (Bearer) | `204`: deletes this device's token and device name (the app's *Turn off*); spend totals stay for the caps | `401 invalid_token` |
 | `POST /v1/chat` (Bearer) `{tier, system, messages, temperature}` | `{text, usage, budget}` | `401 invalid_token`, `413 request_too_large`, `422 invalid_request`, `429 rate_limited` (+`Retry-After`), `429 budget_exceeded` (+`resets_at`), `502 upstream_error`, `503 service_paused`, `504 upstream_timeout` |
 
 `resets_at` is always UTC, formatted `YYYY-MM-DDTHH:MM:SSZ`. Unknown request fields

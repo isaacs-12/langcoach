@@ -172,6 +172,12 @@ class SQLiteStore:
     async def reset_devices(self, invite_id: str) -> int:
         return await self._tx(lambda c: _revoke_tokens(c, invite_id))
 
+    async def forget_device(self, token_hash: str) -> bool:
+        return await self._tx(
+            lambda c: c.execute("DELETE FROM tokens WHERE token_hash = ?", (token_hash,)).rowcount
+            > 0
+        )
+
     async def redeem(
         self, code_hash: str, token_hash: str, device_name: str, now: datetime
     ) -> RedeemResult:

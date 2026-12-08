@@ -311,11 +311,16 @@ private struct HostedAccountSection: View {
                 Button("Refresh allowance") { refresh() }
                     .buttonStyle(.borderless)
                     .disabled(working)
-                Button("Sign out of Lang Coach Cloud", role: .destructive) {
-                    hosted.signOut()
-                    coach.hostedAccountChanged()
+                Button("Turn off Lang Coach Cloud", role: .destructive) {
+                    working = true
+                    Task {
+                        await hosted.turnOff()
+                        coach.hostedAccountChanged()
+                        working = false
+                    }
                 }
                 .buttonStyle(.borderless)
+                .disabled(working)
             } else {
                 if HostedConfig.defaultBaseURL.isEmpty || developerMode {
                     TextField("Server address (https://…)", text: $account.baseURLOverride)
@@ -510,6 +515,8 @@ private struct AboutSettingsView: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 360)
             Link("github.com/\(AppInfo.repo)", destination: AppInfo.repoURL)
+                .font(.callout)
+            Link("Privacy policy", destination: AppInfo.privacyURL)
                 .font(.callout)
             Text("Made by Isaac Smith · Copyright © 2026")
                 .font(.caption)
