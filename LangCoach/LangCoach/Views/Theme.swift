@@ -369,6 +369,17 @@ struct AIStatusBanner: View {
     @Environment(AppNavigator.self) private var navigator
 
     var body: some View {
+        if coach.needsConsent {
+            row(icon: "hand.raised", tint: Theme.warning,
+                text: "AI coaching is off until you allow Lang Coach to send your practice to \(coach.providerKind.displayName).",
+                action: ("Review", { coach.isShowingSetup = true }))
+        } else {
+            status
+        }
+    }
+
+    @ViewBuilder
+    private var status: some View {
         switch coach.readiness {
         case .ready:
             EmptyView()
@@ -377,6 +388,10 @@ struct AIStatusBanner: View {
                 row(icon: "iphone.gen3", tint: Theme.accent,
                     text: "Using basic on-device AI. A free Gemini key gives much better Korean.",
                     action: ("Upgrade", { coach.isShowingSetup = true }))
+            } else if coach.isOnDeviceForAllowance {
+                row(icon: "hourglass", tint: Theme.accent,
+                    text: "\(coach.hosted.spentNotice), so replies come from on-device AI and are simpler.",
+                    action: nil)
             } else {
                 row(icon: "iphone.gen3", tint: Theme.accent,
                     text: "Offline — using on-device AI. Replies are simpler than usual.",

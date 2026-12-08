@@ -22,6 +22,7 @@ from .models import (
     ChatResponse,
     ChatUsage,
     Denial,
+    Invite,
     Limits,
     MeResponse,
     Models,
@@ -30,6 +31,7 @@ from .models import (
     RedeemRequest,
     RedeemResponse,
     RedeemStatus,
+    RegisterRequest,
     Reservation,
 )
 from .providers import Provider, UpstreamError, UpstreamTimeout, build_provider
@@ -76,6 +78,9 @@ _REDEEM_ERRORS = {
 }
 
 _PAUSED = "Lang Coach Cloud is paused right now. Please try again later."
+_SIGNUP_CLOSED = "Lang Coach Cloud isn't taking new sign-ups right now."
+_SIGNUPS_FULL = "Lang Coach Cloud has had a lot of sign-ups today. Please try again tomorrow."
+_TOO_MANY_ATTEMPTS = "Too many attempts. Please try again later."
 
 
 class BodyLimit:
@@ -226,31 +231,31 @@ def create_app(
             raise ApiError(
                 401,
                 "invalid_token",
-                "This device isn't signed in to Lang Coach Cloud. Redeem your invite code again.",
+                "This device isn't signed in to Lang Coach Cloud. Turn it on again in Settings.",
                 headers={"WWW-Authenticate": "Bearer"},
             )
         return principal
 
     Auth = Annotated[Principal, Depends(authenticate)]
 
+    # Cloud Run's front end reserves paths ending in "z", so /healthz never reaches us there.
     @app.get("/healthz")
+    @app.get("/health")
     async def healthz() -> dict[str, bool]:
         return {"ok": True}
+
+    async def limit(key: str, limit: int, window: int, now: datetime, message: str) -> None:
+        retry_after = await db.hit_rate_limit(key, limit, window, now)
+        if retry_after:
+            raise ApiError(429, "rate_limited", message, headers={"Retry-After": str(retry_after)})
+
+    def ip_key(request: Request) -> str:
+        return security.sha256(security.client_ip(request, cfg.trusted_proxy_hops))[:32]
 
     @app.post("/v1/auth/redeem")
     async def redeem(body: RedeemRequest, request: Request) -> RedeemResponse:
         now = clock()
-        ip = security.client_ip(request, cfg.trusted_proxy_hops)
-        retry_after = await db.hit_rate_limit(
-            f"redeem:{security.sha256(ip)[:32]}", cfg.redeem_per_hour, 3600, now
-        )
-        if retry_after:
-            raise ApiError(
-                429,
-                "rate_limited",
-                "Too many attempts. Please try again later.",
-                headers={"Retry-After": str(retry_after)},
-            )
+        await limit(f"redeem:{ip_key(request)}", cfg.redeem_per_hour, 3600, now, _TOO_MANY_ATTEMPTS)
         token = security.new_token()
         result = await db.redeem(
             security.hash_invite_code(body.invite_code),
@@ -265,6 +270,35 @@ def create_app(
         if result.status is not RedeemStatus.OK:
             status, message = _REDEEM_ERRORS[result.status]
             raise ApiError(status, result.status.value, message)
+        return RedeemResponse(token=token, label=result.label)
+
+    @app.post("/v1/auth/register")
+    async def register(body: RegisterRequest, request: Request) -> RedeemResponse:
+        """Open sign-up: a free, capped allowance for this device, no invite needed.
+
+        Each sign-up is a one-device invite whose code is never shown to anyone. Its caps
+        are left unset so it follows `open_daily_usd` / `open_monthly_usd` (see
+        `Settings.limits_for`), which makes a change to those apply to everyone."""
+        if not cfg.open_signup:
+            raise ApiError(403, "signup_closed", _SIGNUP_CLOSED)
+        now = clock()
+        await limit(f"signup:{ip_key(request)}", cfg.signup_per_hour, 3600, now, _TOO_MANY_ATTEMPTS)
+        await limit("signup:all", cfg.signups_per_day, 86400, now, _SIGNUPS_FULL)
+        invite = Invite(
+            id=security.new_signup_id(),
+            label=security.SIGNUP_LABEL,
+            code_hash=security.hash_invite_code(security.new_invite_code()),
+            max_devices=1,
+            created_at=now,
+        )
+        await db.create_invite(invite)
+        token = security.new_token()
+        result = await db.redeem(
+            invite.code_hash, security.sha256(token), body.device_name.strip(), now
+        )
+        if result.status is not RedeemStatus.OK:  # a fresh one-device invite always redeems
+            raise ApiError(500, "internal_error", "Something went wrong. Please try again.")
+        log.info("register", extra={"fields": {"event": "register", "user_id": invite.id}})
         return RedeemResponse(token=token, label=result.label)
 
     @app.get("/v1/me")

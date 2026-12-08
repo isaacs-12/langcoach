@@ -83,7 +83,9 @@ def test_settings_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LANGCOACH_DAILY_USD", "0.25")
     monkeypatch.setenv("LANGCOACH_KILL_SWITCH", "true")
     monkeypatch.setenv("LANGCOACH_GEMINI_THINKING_BUDGET", "none")
+    monkeypatch.setenv("LANGCOACH_GEMINI_THINKING_BUDGETS", '{"gemini-9-ultra": 256}')
     settings = Settings(_env_file=None)
+    assert settings.gemini_thinking_table == {"gemini-3.5-flash-lite": None, "gemini-9-ultra": 256}
     assert settings.price_for("gemini-9-ultra") == Price(1_500_000, 6_000_000)
     assert settings.price_for("gemini-3.5-flash-lite") == Price(300_000, 2_500_000)
     assert settings.daily_usd == 0.25

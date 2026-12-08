@@ -9,6 +9,8 @@ import secrets
 from starlette.requests import Request
 
 TOKEN_PREFIX = "lc_"  # noqa: S105
+SIGNUP_PREFIX = "o"
+SIGNUP_LABEL = "Free"
 CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 CODE_LENGTH = 16  # 16 * 5 bits = 80 bits
 _CONFUSABLES = str.maketrans({"O": "0", "I": "1", "L": "1"})
@@ -24,6 +26,17 @@ def new_token() -> str:
 
 def new_invite_id() -> str:
     return secrets.token_hex(4)
+
+
+def new_signup_id() -> str:
+    """Ids for open sign-ups: longer than invite ids, since there can be many more of them,
+    and prefixed so they are easy to tell apart in usage reports."""
+    return SIGNUP_PREFIX + secrets.token_hex(6)
+
+
+def is_signup_id(invite_id: str) -> bool:
+    """Invite ids are hex, so they never start with the sign-up prefix."""
+    return invite_id.startswith(SIGNUP_PREFIX)
 
 
 def new_invite_code() -> str:

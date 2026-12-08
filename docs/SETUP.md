@@ -127,20 +127,26 @@ Library shows a "Reconnect" banner instead of silently not syncing.
 The OAuth client is the **iOS** application type, bound to the bundle ID, so the same
 client ID in `GoogleAuthConfig.swift` works on both platforms.
 
-## 4. Lang Coach Cloud: shared AI access with a hard spend cap
+## 4. Lang Coach Cloud: free AI for everyone, with a hard spend cap
 
-Skip this if only you use the app — bring-your-own-key in Settings is simpler.
+This is the app's recommended setup option: anyone can turn it on, with no account or key.
 
 Shipping an API key inside an app you hand to other people is unsafe (it can be extracted
 from the binary and used without limit). Instead, `server/` is a small proxy that holds the
-key. Each person gets an **invite code**, redeems it in Settings for a per-device token,
-and every request is checked against caps the server enforces:
+key. With `LANGCOACH_OPEN_SIGNUP=true`, each device that turns Lang Coach Cloud on gets its
+own token with a small free allowance (`LANGCOACH_OPEN_DAILY_USD` / `_MONTHLY_USD`, default
+$1 / $30). Friends can also get an **invite code** with caps of its own (redeemed in
+Settings in developer mode). Every request is checked against caps the server enforces.
+When someone's allowance runs out, the app answers with their own API key if they've
+added one, otherwise with the on-device model, until it resets.
 
 | Cap | Default | Where |
 |---|---|---|
-| Per person, per day | $0.50 | `LANGCOACH_DAILY_USD`, or per invite |
-| Per person, per month | $5.00 | `LANGCOACH_MONTHLY_USD`, or per invite |
-| Everyone combined, per month | $25.00 | `LANGCOACH_GLOBAL_MONTHLY_USD` |
+| Per free sign-up, per day / month | $1.00 / $30.00 | `LANGCOACH_OPEN_DAILY_USD` / `_MONTHLY_USD` |
+| Per invited person, per day | $0.50 | `LANGCOACH_DAILY_USD`, or per invite |
+| Per invited person, per month | $5.00 | `LANGCOACH_MONTHLY_USD`, or per invite |
+| New free sign-ups | 3 per IP per hour, 200 per day | `LANGCOACH_SIGNUP_PER_HOUR` / `_SIGNUPS_PER_DAY` |
+| Everyone combined, per month | $80.00 | `LANGCOACH_GLOBAL_MONTHLY_USD` |
 | Requests per person per minute | 20 | `LANGCOACH_REQUESTS_PER_MINUTE` |
 
 The app sends a *tier* (`chat`/`quick`), never a model name, and the server bounds the
@@ -156,11 +162,11 @@ daily allowance gets used. You can revoke an invite or pause the whole service i
    test suite against the Firestore emulator as described there — the Firestore store has
    only been tested against an in-memory fake so far.
 3. Put the service URL in `HostedConfig.defaultBaseURL`
-   (`LangCoach/LangCoach/Services/LLM/HostedClient.swift`) so testers only have to type an
-   invite code. (Until then, Settings shows a "Server address" field.)
-4. Create invites: `uv run langcoach-admin create-invite --label "Alex"`, and send each
-   person their code. `langcoach-admin usage`, `revoke-invite`, `set-caps`, `pause` and
-   `resume` cover day-to-day operations.
+   (`LangCoach/LangCoach/Services/LLM/HostedClient.swift`). The "Lang Coach Cloud" option
+   only appears in the setup sheet once the app knows the server's address.
+4. Optional invites for larger caps: `uv run langcoach-admin create-invite --label "Alex"`.
+   `langcoach-admin usage`, `revoke-invite`, `set-caps`, `pause` and `resume` cover
+   day-to-day operations.
 
 Check the model ids and prices in `server/src/langcoach_server/config.py` before deploying;
 they go stale, and a wrong price skews the caps by the same factor.

@@ -8,6 +8,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .budget import Price, usd_to_micro
 from .models import Limits, Principal, Tier
+from .security import is_signup_id
 
 ProviderName = Literal["gemini", "anthropic", "openai"]
 
@@ -41,6 +42,14 @@ DEFAULT_PRICES: dict[str, ModelPrice] = {
 }
 
 
+# Per-model exceptions to `gemini_thinking_budget` (None omits thinkingConfig). Checked
+# against the live API on 2026-12-07: gemini-3.5-flash-lite rejects thinkingBudget 0 with
+# 400 INVALID_ARGUMENT and doesn't think when the field is omitted. gemini-3.8-flash accepts
+# 0 but can still think on some prompts (337 output tokens for a one-line reply, vs 361
+# with the field omitted), so 0 caps rather than disables its thinking.
+DEFAULT_GEMINI_THINKING_BUDGETS: dict[str, int | None] = {"gemini-3.5-flash-lite": None}
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="LANGCOACH_", env_file=".env", extra="ignore", env_parse_none_str="none"
@@ -58,6 +67,8 @@ class Settings(BaseSettings):
     # disables thinking so replies are not truncated. "none" omits the field (required for
     # models that cannot disable thinking, e.g. Pro-class models).
     gemini_thinking_budget: int | None = 0
+    # JSON, merged over DEFAULT_GEMINI_THINKING_BUDGETS: {"<model>": <int> | null}
+    gemini_thinking_budgets: dict[str, int | None] = Field(default_factory=dict)
     anthropic_effort: Literal["low", "medium", "high", "xhigh", "max"] | None = "low"
 
     max_input_chars: int = Field(default=60_000, gt=0)
@@ -66,7 +77,7 @@ class Settings(BaseSettings):
 
     daily_usd: float = Field(default=0.50, ge=0)
     monthly_usd: float = Field(default=5.00, ge=0)
-    global_monthly_usd: float = Field(default=25.00, ge=0)
+    global_monthly_usd: float = Field(default=80.00, ge=0)
     requests_per_minute: int = Field(default=20, gt=0)
     kill_switch: bool = False
     # A timed-out or half-read upstream call may still be billed by the provider, so by
@@ -75,6 +86,16 @@ class Settings(BaseSettings):
 
     max_devices: int = Field(default=4, gt=0)
     redeem_per_hour: int = Field(default=10, gt=0)
+
+    # Open sign-up: any copy of the app can get a free, capped allowance without an invite
+    # (POST /v1/auth/register). Each sign-up is its own user with these caps; the global
+    # monthly cap still bounds total spend, and sign-ups are rate-limited per IP and per day
+    # so nobody can farm allowances faster than the global cap would stop them anyway.
+    open_signup: bool = False
+    open_daily_usd: float = Field(default=1.00, ge=0)
+    open_monthly_usd: float = Field(default=30.00, ge=0)
+    signup_per_hour: int = Field(default=3, gt=0)  # per client IP
+    signups_per_day: int = Field(default=200, gt=0)  # across everyone
     # Number of proxies that append to X-Forwarded-For before the request reaches us.
     # 1 = Cloud Run's front end (run.app URL). 2 = external HTTPS load balancer + Cloud Run.
     # 0 = ignore the header and use the socket peer.
@@ -100,6 +121,10 @@ class Settings(BaseSettings):
         return self
 
     @property
+    def gemini_thinking_table(self) -> dict[str, int | None]:
+        return DEFAULT_GEMINI_THINKING_BUDGETS | self.gemini_thinking_budgets
+
+    @property
     def price_table(self) -> dict[str, ModelPrice]:
         return DEFAULT_PRICES | self.prices
 
@@ -114,9 +139,14 @@ class Settings(BaseSettings):
         return self.max_output_tokens_chat if tier == "chat" else self.max_output_tokens_quick
 
     def limits_for(self, principal: Principal) -> Limits:
+        """Per-person overrides win; otherwise open sign-ups get the open caps and invited
+        people the invite defaults."""
+        signup = is_signup_id(principal.invite_id)
+        daily = self.open_daily_usd if signup else self.daily_usd
+        monthly = self.open_monthly_usd if signup else self.monthly_usd
         return Limits(
-            daily_micro=_or(principal.daily_micro, usd_to_micro(self.daily_usd)),
-            monthly_micro=_or(principal.monthly_micro, usd_to_micro(self.monthly_usd)),
+            daily_micro=_or(principal.daily_micro, usd_to_micro(daily)),
+            monthly_micro=_or(principal.monthly_micro, usd_to_micro(monthly)),
             global_micro=usd_to_micro(self.global_monthly_usd),
         )
 

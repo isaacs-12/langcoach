@@ -86,6 +86,20 @@ async def test_gemini_request_and_usage() -> None:
     }
 
 
+async def test_gemini_thinking_budget_can_differ_per_model() -> None:
+    reply = {"candidates": [{"content": {"parts": [{"text": "ok"}]}}]}
+    _, request = await call(GeminiProvider, reply, thinking_budgets={"m-1": None})
+    assert "thinkingConfig" not in json.loads(request.content)["generationConfig"]
+    _, request = await call(GeminiProvider, reply, thinking_budgets={"m-1": 128})
+    assert json.loads(request.content)["generationConfig"]["thinkingConfig"] == {
+        "thinkingBudget": 128
+    }
+    _, request = await call(GeminiProvider, reply, thinking_budgets={"other": None})
+    assert json.loads(request.content)["generationConfig"]["thinkingConfig"] == {
+        "thinkingBudget": 0
+    }
+
+
 async def test_gemini_optional_fields_are_omitted() -> None:
     reply = {"candidates": [{"content": {"parts": [{"text": "ok"}]}}]}
     result, request = await call(GeminiProvider, reply, system="", thinking_budget=None)

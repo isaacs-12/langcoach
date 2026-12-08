@@ -3,14 +3,17 @@ import Observation
 
 /// Build-time configuration for Lang Coach Cloud (the proxy in `server/`).
 enum HostedConfig {
-    /// The deployed proxy's base URL, e.g. "https://langcoach-xxxx.a.run.app".
-    /// Leave empty until you've deployed `server/`; testers can also paste a
-    /// URL in Settings, which overrides this.
-    static let defaultBaseURL = ""
+    /// The deployed proxy (Cloud Run service `langcoach`, project `byisaac`,
+    /// us-west1). Empty hides Lang Coach Cloud from setup; a URL entered in
+    /// Settings (developer mode) overrides this.
+    static let defaultBaseURL = "https://langcoach-1023774352343.us-west1.run.app"
 }
 
 /// The signed-in state for Lang Coach Cloud: the server URL, this person's
 /// revocable token (Keychain), and their remaining allowance.
+///
+/// Anyone can turn it on (`register`): the server gives each device a free,
+/// capped allowance. Invited people (`redeem`) can get larger caps.
 ///
 /// The security model is that the app never holds anything worth stealing: no
 /// provider API key, only a per-person token whose spend the server hard-caps
@@ -42,6 +45,32 @@ final class HostedAccount {
     private(set) var label: String?
     private(set) var allowance: Allowance?
     private(set) var isSignedIn: Bool
+    /// Set when the server says the allowance is used up, until it resets; while
+    /// it's in the future, `Coach` answers some other way instead of asking.
+    private(set) var spentUntil: Date?
+    private(set) var spentMessage: String?
+
+    var isAllowanceSpent: Bool { spentUntil.map { $0 > .now } ?? false }
+
+    /// The error to report while the allowance is spent.
+    var spentError: LLMError {
+        .allowanceUsed(message: spentMessage ?? HostedClient.allowanceMessage(resetsAt: spentUntil), resetsAt: spentUntil)
+    }
+
+    /// "today's allowance … until 4:00 PM" for the on-device fallback banner.
+    var spentNotice: String {
+        guard let spentUntil else { return "Lang Coach Cloud's allowance is used up for now" }
+        if HostedClient.isDaily(spentUntil) {
+            return "Today's Lang Coach Cloud allowance is used up until \(spentUntil.formatted(date: .omitted, time: .shortened))"
+        }
+        return "This month's Lang Coach Cloud allowance is used up until \(spentUntil.formatted(.dateTime.month(.wide).day()))"
+    }
+
+    func markAllowanceSpent(_ message: String, until resetsAt: Date?) {
+        spentMessage = message
+        // No reset time from the server: ask again in an hour.
+        spentUntil = resetsAt ?? Date.now.addingTimeInterval(3600)
+    }
 
     init() {
         baseURLOverride = UserDefaults.standard.string(forKey: Self.urlKey) ?? ""
@@ -60,24 +89,40 @@ final class HostedAccount {
     var token: String? { Keychain.get(account: Self.tokenAccount) }
     var isConfigured: Bool { isSignedIn && baseURL != nil }
 
+    /// Turn on the free allowance for this device — no invite needed.
+    func register(deviceName: String) async throws {
+        struct Body: Encodable { var device_name: String }
+        try await signIn(path: "v1/auth/register", body: Body(device_name: deviceName))
+    }
+
     /// Exchange an invite code for this device's token.
     func redeem(inviteCode: String, deviceName: String) async throws {
+        struct Body: Encodable { var invite_code: String; var device_name: String }
+        try await signIn(path: "v1/auth/redeem", body: Body(invite_code: inviteCode, device_name: deviceName))
+    }
+
+    private struct SignInReply: Decodable { var token: String; var label: String }
+
+    private func signIn(path: String, body: some Encodable) async throws {
         guard let baseURL else {
             throw LLMError.hosted(code: "no_server", message: "Enter the server address first (it must start with https://).", retryable: false)
         }
-        struct Body: Encodable { var invite_code: String; var device_name: String }
-        struct Reply: Decodable { var token: String; var label: String }
-        var request = URLRequest(url: baseURL.appendingPathComponent("v1/auth/redeem"))
+        var request = URLRequest(url: baseURL.appendingPathComponent(path))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(Body(invite_code: inviteCode, device_name: deviceName))
+        request.httpBody = try JSONEncoder().encode(body)
         let (data, response) = try await HTTPHelper.session.data(for: request)
         try HostedClient.validate(response, data: data)
-        let reply = try JSONDecoder().decode(Reply.self, from: data)
-        Keychain.set(reply.token, account: Self.tokenAccount)
+        let reply = try JSONDecoder().decode(SignInReply.self, from: data)
+        // Unsigned builds have no Keychain access; don't claim to be signed in then.
+        guard Keychain.set(reply.token, account: Self.tokenAccount) else {
+            throw LLMError.hosted(code: "keychain", message: "This device's Keychain wouldn't store Lang Coach Cloud's access token, so it can't be turned on here.", retryable: false)
+        }
         UserDefaults.standard.set(reply.label, forKey: Self.labelKey)
         label = reply.label
         isSignedIn = true
+        spentUntil = nil
+        spentMessage = nil
         try? await refreshAllowance()
     }
 
@@ -91,7 +136,7 @@ final class HostedAccount {
         } catch let LLMError.hosted(code, _, _) where code == "invalid_token" {
             // Revoked or expired server-side: reflect that rather than failing forever.
             signOut()
-            throw LLMError.hosted(code: code, message: "Your Lang Coach Cloud access was removed. Enter a new invite code in Settings.", retryable: false)
+            throw LLMError.hosted(code: code, message: "This device's Lang Coach Cloud access was turned off. Turn it on again in Settings.", retryable: false)
         }
         allowance = try JSONDecoder().decode(Allowance.self, from: data)
     }
@@ -102,6 +147,8 @@ final class HostedAccount {
         label = nil
         allowance = nil
         isSignedIn = false
+        spentUntil = nil
+        spentMessage = nil
     }
 }
 
@@ -147,14 +194,35 @@ struct HostedClient: LLMClient {
     static func validate(_ response: URLResponse, data: Data) throws {
         guard let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) else { return }
         struct Envelope: Decodable {
-            struct Detail: Decodable { var code: String; var message: String }
+            struct Detail: Decodable { var code: String; var message: String; var resets_at: String? }
             var error: Detail
         }
         if let envelope = try? JSONDecoder().decode(Envelope.self, from: data) {
+            if envelope.error.code == "budget_exceeded" {
+                // The server words its reset time in UTC; say it in local time instead.
+                let resetsAt = envelope.error.resets_at.flatMap { ISO8601DateFormatter().date(from: $0) }
+                throw LLMError.allowanceUsed(message: allowanceMessage(resetsAt: resetsAt), resetsAt: resetsAt)
+            }
             let transient: Set<String> = ["rate_limited", "upstream_error", "upstream_timeout"]
             throw LLMError.hosted(code: envelope.error.code, message: envelope.error.message,
                                   retryable: transient.contains(envelope.error.code))
         }
         try HTTPHelper.validate(response, data: data)
+    }
+
+    /// Whether a reset time is the daily one (rather than the monthly one).
+    static func isDaily(_ resetsAt: Date) -> Bool {
+        resetsAt.timeIntervalSinceNow < 26 * 3600
+    }
+
+    static func allowanceMessage(resetsAt: Date?) -> String {
+        let stillWorks = "Flashcards, drills and saved sentences still work, or add your own free Gemini key in Settings."
+        guard let resetsAt else {
+            return "You've used your Lang Coach Cloud allowance for now. \(stillWorks)"
+        }
+        if isDaily(resetsAt) {
+            return "You've used today's Lang Coach Cloud allowance. It resets at \(resetsAt.formatted(date: .omitted, time: .shortened)). \(stillWorks)"
+        }
+        return "You've used this month's Lang Coach Cloud allowance. It resets on \(resetsAt.formatted(.dateTime.month(.wide).day())). \(stillWorks)"
     }
 }

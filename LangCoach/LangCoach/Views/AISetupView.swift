@@ -3,9 +3,12 @@ import SwiftUI
 import AppKit
 #endif
 
-/// First-run "Choose how Lang Coach thinks" sheet: three ways to get AI working
-/// without touching developer consoles — Apple's on-device model, one-click
-/// OpenRouter sign-in, or a guided free Gemini key.
+/// First-run "Choose how Lang Coach thinks" sheet: ways to get AI working
+/// without touching developer consoles — free Lang Coach Cloud, Apple's
+/// on-device model, one-click OpenRouter sign-in, or a guided free Gemini key.
+/// Each cloud option shows who receives the user's data (`AIConsent`), and
+/// choosing it is the user's OK. A provider that's set up but not yet allowed
+/// (e.g. a key saved before consent existed) gets its own card at the top.
 struct AISetupView: View {
     @Environment(Coach.self) private var coach
     @Environment(\.dismiss) private var dismiss
@@ -17,6 +20,8 @@ struct AISetupView: View {
     @State private var geminiKey = ""
     @State private var geminiState: GeminiState = .idle
     @State private var connectedLabel: String?
+    @State private var cloudWorking = false
+    @State private var cloudError: String?
 
     private enum GeminiState: Equatable {
         case idle, checking, ok, failed(String)
@@ -44,6 +49,11 @@ struct AISetupView: View {
             header
             if let connectedLabel {
                 connectedBanner(connectedLabel)
+            } else if coach.needsConsent {
+                consentCard
+            }
+            if cloudAvailable {
+                cloudCard
             }
             appleCard
             openRouterCard
@@ -79,7 +89,7 @@ struct AISetupView: View {
 
     private var footer: some View {
         HStack {
-            Button("I already have a key or an invite code") {
+            Button("I already have an API key") {
                 coach.markSetupDismissed()
                 dismiss()
                 // Let this sheet finish closing before Settings opens (a sheet on iOS).
@@ -98,6 +108,67 @@ struct AISetupView: View {
             .keyboardShortcut(.cancelAction)
         }
         .padding(.top, 4)
+    }
+
+    // MARK: - Consent for an already set-up provider
+
+    private var consentCard: some View {
+        let kind = coach.providerKind
+        return OptionCard(
+            icon: "hand.raised",
+            title: "Keep using \(kind.displayName)?",
+            badge: "Needs your OK",
+            highlighted: true
+        ) {
+            Text(AIConsent.disclosure(for: kind))
+            Button("Allow") {
+                coach.grantConsent(for: kind)
+                finish(kind.displayName)
+            }
+            .buttonStyle(.borderedProminent)
+        }
+    }
+
+    // MARK: - Option 0: Lang Coach Cloud (free)
+
+    /// Only when this build knows where the server is.
+    private var cloudAvailable: Bool { coach.hosted.baseURL != nil }
+
+    private var cloudCard: some View {
+        OptionCard(
+            icon: "cloud",
+            title: "Lang Coach Cloud",
+            badge: "Recommended · free · no setup",
+            highlighted: true
+        ) {
+            Text("A good cloud model, free, with a daily allowance. No account or key needed.")
+            Text(AIConsent.disclosure(for: .hosted))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                Button("Agree and turn on") { startCloud() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(cloudWorking)
+                if cloudWorking { ProgressView().controlSize(.small) }
+            }
+            if let cloudError {
+                Text(cloudError).font(.caption).foregroundStyle(Theme.danger)
+            }
+        }
+    }
+
+    private func startCloud() {
+        cloudError = nil
+        cloudWorking = true
+        Task {
+            defer { cloudWorking = false }
+            do {
+                try await coach.connectCloud()
+                finish("Lang Coach Cloud")
+            } catch {
+                cloudError = error.localizedDescription
+            }
+        }
     }
 
     // MARK: - Option 1: Apple on-device
@@ -135,6 +206,9 @@ struct AISetupView: View {
             highlighted: false
         ) {
             Text("Sign in with Google or email in your browser. No key to copy. Free models allow about 50 requests a day.")
+            Text(AIConsent.disclosure(for: .openrouter))
+                .font(.caption)
+                .foregroundStyle(.secondary)
             #if os(iOS)
             Text("New to OpenRouter? After creating your account, close the page and tap Sign in again.")
                 .font(.caption)
@@ -172,6 +246,7 @@ struct AISetupView: View {
         openRouterTask = Task {
             do {
                 try await coach.connectOpenRouter()
+                coach.grantConsent(for: .openrouter)
                 finish("OpenRouter")
             } catch is CancellationError {
             } catch OpenRouterAuth.AuthError.cancelled {
@@ -188,8 +263,8 @@ struct AISetupView: View {
         OptionCard(
             icon: "key",
             title: "Free Google Gemini key",
-            badge: "Recommended · about 1 minute",
-            highlighted: true
+            badge: cloudAvailable ? "Free · about 1 minute" : "Recommended · about 1 minute",
+            highlighted: !cloudAvailable
         ) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("1. Open Google AI Studio and sign in with Google.")
@@ -223,7 +298,7 @@ struct AISetupView: View {
             }
             #endif
             geminiStatus
-            Text("Google's free tier may use your requests to improve its models.")
+            Text(AIConsent.disclosure(for: .gemini))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
@@ -283,6 +358,7 @@ struct AISetupView: View {
         Task {
             do {
                 try await coach.connectGemini(key: key)
+                coach.grantConsent(for: .gemini)
                 geminiState = .ok
                 finish("Google Gemini")
             } catch {

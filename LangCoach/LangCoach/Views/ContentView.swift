@@ -80,10 +80,11 @@ struct ContentView: View {
             }
             platformRoot
         }
-        // First-run "Choose how Lang Coach thinks" (on-device, OpenRouter, Gemini).
+        // First-run "Choose how Lang Coach thinks" (Cloud, on-device, OpenRouter,
+        // Gemini) — and, once per launch, the OK for a provider set up without one.
         .sheet(isPresented: $coach.isShowingSetup) { AISetupView() }
         .onAppear {
-            if coach.shouldAutoShowSetup { coach.isShowingSetup = true }
+            if coach.shouldAutoShowSetup || coach.needsConsent { coach.isShowingSetup = true }
             #if DEBUG
             DevLaunchHooks.run(coach: coach, navigator: navigator, context: modelContext)
             #endif

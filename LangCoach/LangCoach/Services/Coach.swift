@@ -69,9 +69,9 @@ final class Coach {
         case notConfigured
     }
 
-    /// Whether the selected provider has what it needs (a key, an invite token,
-    /// or an available on-device model).
-    var isConfigured: Bool {
+    /// Whether the selected provider has what it needs (a key, a Lang Coach
+    /// Cloud token, or an available on-device model).
+    var hasCredentials: Bool {
         _ = keyRevision // establish dependency for @Observable
         switch providerKind {
         case .gemini, .openrouter, .claude, .openai:
@@ -83,15 +83,46 @@ final class Coach {
         }
     }
 
+    /// The selected provider is set up, but the user hasn't yet agreed to send
+    /// it their practice (`AIConsent`), so nothing goes to it until they do.
+    var needsConsent: Bool {
+        hasCredentials && !AIConsent.isGranted(for: providerKind)
+    }
+
+    /// Set up *and* allowed to receive the user's data.
+    var isConfigured: Bool {
+        hasCredentials && AIConsent.isGranted(for: providerKind)
+    }
+
+    func grantConsent(for kind: LLMProviderKind) {
+        AIConsent.grant(for: kind)
+        keyRevision += 1
+    }
+
     private var canFallBackOnDevice: Bool { useOnDeviceWhenOffline && OnDeviceModel.isAvailable }
+
+    /// A provider the user has their own key for (and allowed), used instead of
+    /// Lang Coach Cloud while its allowance is spent.
+    private var ownKeyFallback: LLMProviderKind? {
+        [LLMProviderKind.gemini, .openrouter, .claude, .openai].first { kind in
+            AIConsent.isGranted(for: kind) && !(Keychain.get(account: kind.keychainAccount) ?? "").isEmpty
+        }
+    }
+
+    /// Lang Coach Cloud's allowance is used up and there's no key of the user's
+    /// own to carry on with.
+    private var cloudAllowanceBlocked: Bool {
+        providerKind == .hosted && hosted.isAllowanceSpent && ownKeyFallback == nil
+    }
 
     var readiness: Readiness {
         if providerKind == .onDevice {
             return OnDeviceModel.isAvailable ? .onDevice : .notConfigured
         }
         if isConfigured {
-            if connectivity.isOnline { return .ready }
-            return canFallBackOnDevice ? .onDevice : .offline
+            guard connectivity.isOnline else { return canFallBackOnDevice ? .onDevice : .offline }
+            if cloudAllowanceBlocked, canFallBackOnDevice { return .onDevice }
+            return .ready
         }
         return canFallBackOnDevice ? .onDevice : .notConfigured
     }
@@ -101,8 +132,13 @@ final class Coach {
 
     /// Whether heavier background generation (distilling notes, building
     /// offline packs) should run: only against a real cloud model — the
-    /// on-device model is too small to do those jobs well.
-    var canUseCloudAI: Bool { readiness == .ready }
+    /// on-device model is too small to do those jobs well — and not while
+    /// Lang Coach Cloud's allowance is spent.
+    var canUseCloudAI: Bool { readiness == .ready && !cloudAllowanceBlocked }
+
+    /// Shown while answers come from the on-device model because Lang Coach
+    /// Cloud's allowance is spent.
+    var isOnDeviceForAllowance: Bool { readiness == .onDevice && cloudAllowanceBlocked }
 
     // MARK: - API key management
 
@@ -141,6 +177,23 @@ final class Coach {
         UserDefaults.standard.set(true, forKey: Self.setupDismissedKey)
     }
 
+    /// Turns on Lang Coach Cloud's free allowance for this device and switches
+    /// to it. Calling this is the user's consent (the caller shows the disclosure).
+    func connectCloud() async throws {
+        if hosted.isSignedIn {
+            // A token from another server, or one that was revoked, can't be reused
+            // (the Keychain keeps it across reinstalls): checking it signs it out.
+            do {
+                try await hosted.refreshAllowance()
+            } catch LLMError.hosted(let code, _, _) where code == "invalid_token" {}
+        }
+        if !hosted.isSignedIn {
+            try await hosted.register(deviceName: AppInfo.deviceName)
+        }
+        AIConsent.grant(for: .hosted)
+        switchProvider(to: .hosted)
+    }
+
     /// Signs in to OpenRouter (OAuth PKCE), stores the returned key, and
     /// switches to OpenRouter.
     func connectOpenRouter() async throws {
@@ -171,18 +224,14 @@ final class Coach {
     // MARK: - Client resolution
 
     private func makeClient(tier: ModelTier) throws -> LLMClient {
-        let modelName = tier == .chat ? model : quickModel
         switch providerKind {
         case .gemini, .openrouter, .claude, .openai:
-            let key = Keychain.get(account: providerKind.keychainAccount) ?? ""
-            guard !key.isEmpty else { throw LLMError.missingKey(providerKind) }
-            switch providerKind {
-            case .claude: return ClaudeClient(apiKey: key, model: modelName)
-            case .openai: return OpenAIClient(apiKey: key, model: modelName)
-            case .openrouter: return OpenAIClient.openRouter(apiKey: key, model: modelName)
-            default: return GeminiClient(apiKey: key, model: modelName)
-            }
+            return try keyClient(providerKind, model: tier == .chat ? model : quickModel)
         case .hosted:
+            // Allowance spent: carry on with the user's own key, on its default models.
+            if hosted.isAllowanceSpent, let own = ownKeyFallback {
+                return try keyClient(own, model: tier == .chat ? own.defaultModel : own.defaultQuickModel)
+            }
             guard let url = hosted.baseURL, let token = hosted.token else {
                 throw LLMError.missingKey(.hosted)
             }
@@ -190,6 +239,25 @@ final class Coach {
         case .onDevice:
             return OnDeviceClient()
         }
+    }
+
+    private func keyClient(_ kind: LLMProviderKind, model modelName: String) throws -> LLMClient {
+        let key = Keychain.get(account: kind.keychainAccount) ?? ""
+        guard !key.isEmpty else { throw LLMError.missingKey(kind) }
+        switch kind {
+        case .claude: return ClaudeClient(apiKey: key, model: modelName)
+        case .openai: return OpenAIClient(apiKey: key, model: modelName)
+        case .openrouter: return OpenAIClient.openRouter(apiKey: key, model: modelName)
+        default: return GeminiClient(apiKey: key, model: modelName)
+        }
+    }
+
+    /// Why a cloud-only job can't run right now.
+    private var cloudUnavailableError: LLMError {
+        if needsConsent { return .needsConsent(providerKind) }
+        if !hasCredentials { return .missingKey(providerKind) }
+        if cloudAllowanceBlocked { return hosted.spentError }
+        return .offline
     }
 
     /// Connection-level failures that mean "there is no network", as opposed to
@@ -227,32 +295,55 @@ final class Coach {
 
     /// The single choke point every request goes through: picks cloud vs.
     /// on-device, retries transient failures, and falls back to the on-device
-    /// model if the connection turns out to be gone.
+    /// model if the connection turns out to be gone or Lang Coach Cloud's
+    /// allowance is spent. `cloudOnly` jobs (background generation the small
+    /// on-device model would do badly) fail instead of falling back.
     private func run(
-        _ tier: ModelTier, system: String, messages: [ChatMessage], temperature: Double?
+        _ tier: ModelTier, system: String, messages: [ChatMessage], temperature: Double?,
+        cloudOnly: Bool = false
     ) async throws -> String {
         switch readiness {
         case .notConfigured:
-            throw LLMError.missingKey(providerKind)
+            throw needsConsent ? LLMError.needsConsent(providerKind) : LLMError.missingKey(providerKind)
         case .offline:
             throw LLMError.offline
         case .onDevice:
+            if cloudOnly { throw cloudUnavailableError }
             lastAnswerWasOnDevice = true
             return try await OnDeviceClient().send(system: system, messages: messages, temperature: temperature)
         case .ready:
             do {
                 return try await runCloud(tier, system: system, messages: messages, temperature: temperature)
-            } catch LLMError.offline {
-                guard canFallBackOnDevice else { throw LLMError.offline }
+            } catch let error as LLMError where error.allowsDeviceFallback {
+                guard !cloudOnly, canFallBackOnDevice else { throw error }
                 lastAnswerWasOnDevice = true
                 return try await OnDeviceClient().send(system: system, messages: messages, temperature: temperature)
             }
         }
     }
 
-    /// The cloud half of `run`: retries transient failures and reports a lost
-    /// connection as `LLMError.offline`, leaving any fallback to the caller.
+    /// The cloud half of `run`: retries transient failures, reports a lost
+    /// connection as `LLMError.offline`, and when Lang Coach Cloud's allowance
+    /// runs out, notes it and retries once with the user's own key if they have
+    /// one — leaving any on-device fallback to the caller.
     private func runCloud(
+        _ tier: ModelTier, system: String, messages: [ChatMessage], temperature: Double?
+    ) async throws -> String {
+        do {
+            return try await sendCloud(tier, system: system, messages: messages, temperature: temperature)
+        } catch LLMError.allowanceUsed(let message, let resetsAt) where providerKind == .hosted {
+            hosted.markAllowanceSpent(message, until: resetsAt)
+            guard ownKeyFallback != nil else { throw LLMError.allowanceUsed(message: message, resetsAt: resetsAt) }
+            return try await sendCloud(tier, system: system, messages: messages, temperature: temperature)
+        } catch LLMError.hosted(let code, let message, let retryable) where code == "invalid_token" && providerKind == .hosted {
+            // Revoked (or from another server): show "turn on" again instead of failing forever.
+            hosted.signOut()
+            hostedAccountChanged()
+            throw LLMError.hosted(code: code, message: message, retryable: retryable)
+        }
+    }
+
+    private func sendCloud(
         _ tier: ModelTier, system: String, messages: [ChatMessage], temperature: Double?
     ) async throws -> String {
         let client = try makeClient(tier: tier)
@@ -276,7 +367,7 @@ final class Coach {
     ) async throws -> ConversationReply {
         switch readiness {
         case .notConfigured:
-            throw LLMError.missingKey(providerKind)
+            throw needsConsent ? LLMError.needsConsent(providerKind) : LLMError.missingKey(providerKind)
         case .offline:
             throw LLMError.offline
         case .onDevice:
@@ -286,8 +377,8 @@ final class Coach {
             do {
                 let raw = try await runCloud(.chat, system: cloudSystem, messages: messages, temperature: nil)
                 return ConversationReply.parse(raw)
-            } catch LLMError.offline {
-                guard canFallBackOnDevice else { throw LLMError.offline }
+            } catch let error as LLMError where error.allowsDeviceFallback {
+                guard canFallBackOnDevice else { throw error }
                 lastAnswerWasOnDevice = true
                 return try await OnDeviceChat.turn(brief: onDeviceBrief, messages: messages)
             }
@@ -306,9 +397,13 @@ final class Coach {
 
     /// Single-shot prompt on the cheap/fast model, for grading and other
     /// utility tasks where cost matters more than nuance.
-    func quickComplete(system: String, user: String, temperature: Double? = nil) async throws -> String {
+    /// `cloudOnly` is for background generation: it fails rather than fall back
+    /// to the on-device model, which is too small for those jobs.
+    func quickComplete(
+        system: String, user: String, temperature: Double? = nil, cloudOnly: Bool = false
+    ) async throws -> String {
         try await run(.quick, system: system, messages: [ChatMessage(role: .user, content: user)],
-                      temperature: temperature)
+                      temperature: temperature, cloudOnly: cloudOnly)
     }
 
     // MARK: - High-level coaching operations
@@ -368,7 +463,7 @@ final class Coach {
         let input = String(notes.prefix(12_000))
         var last: DistilledMemory?
         for _ in 0..<3 {
-            let raw = try await quickComplete(system: system, user: input, temperature: 0.2)
+            let raw = try await quickComplete(system: system, user: input, temperature: 0.2, cloudOnly: true)
             guard let parsed = LLMJSON.decode(DistilledMemory.self, from: raw) else { continue }
             last = parsed
             // Accept as soon as we have real vocab; otherwise retry (a fresh sample
@@ -606,7 +701,7 @@ final class Coach {
         "reading" (its Korean reading, e.g. 학), "meaning" (its Korean gloss word, the 훈, \
         e.g. 배울) and "english" (a 1–3 word English gloss, e.g. "learn, study").
         """
-        let raw = try await quickComplete(system: system, user: words.joined(separator: "\n"), temperature: 0.1)
+        let raw = try await quickComplete(system: system, user: words.joined(separator: "\n"), temperature: 0.1, cloudOnly: true)
         var annotations = HanjaAnnotation.decodeBatch(raw)
         guard !annotations.isEmpty else {
             throw LLMError.badResponse("Could not parse hanja JSON.\n\(String(raw.prefix(400)))")
@@ -653,7 +748,7 @@ final class Coach {
             let list = avoid.suffix(25).map { "- \($0)" }.joined(separator: "\n")
             user += "\n\nDo NOT repeat or closely resemble any of these existing sentences:\n\(list)"
         }
-        let raw = try await quickComplete(system: system, user: user, temperature: 0.9)
+        let raw = try await quickComplete(system: system, user: user, temperature: 0.9, cloudOnly: true)
         let batch = GeneratedSentence.decodeBatch(raw)
         guard !batch.isEmpty else {
             throw LLMError.badResponse("Could not parse practice sentences.\n\(String(raw.prefix(300)))")

@@ -11,7 +11,7 @@ import pytest
 from langcoach_server import security
 from langcoach_server.models import Usage
 
-from .conftest import API_KEY, Harness, bearer, chat_body, gemini_reply
+from .conftest import API_KEY, Clock, Harness, bearer, chat_body, gemini_reply
 
 WORST = 149_000  # chat_body("hi"): (49 estimated input + 100 max output) tokens x 1000 micro-USD
 ACTUAL = 30_000  # default upstream reply: (10 + 20) tokens x 1000 micro-USD
@@ -554,3 +554,68 @@ async def test_request_log_has_metrics_but_no_prompts_or_secrets(harness: Harnes
     dump = json.dumps(lines, ensure_ascii=False)
     for secret in ("비밀", "tutor", token, API_KEY, "안녕하세요"):
         assert secret not in dump
+
+
+# --- open sign-up -------------------------------------------------------------
+
+
+def register(client: httpx.AsyncClient, ip: str = "203.0.113.7") -> Any:
+    return client.post(
+        "/v1/auth/register", json={"device_name": "Ana's iPhone"}, headers={"X-Forwarded-For": ip}
+    )
+
+
+async def test_register_is_off_unless_open_signup_is_set(harness: Harness) -> None:
+    async with harness.client() as client:
+        closed = await register(client)
+        assert (closed.status_code, error(closed)["code"]) == (403, "signup_closed")
+    assert await harness.store.list_invites() == []
+
+
+async def test_register_issues_a_free_capped_token(harness: Harness) -> None:
+    settings = {"open_signup": True, "open_daily_usd": 0.2, "open_monthly_usd": 1.5}
+    async with harness.client(**settings) as client:
+        response = await register(client)
+        assert response.status_code == 200
+        body = response.json()
+        assert body["label"] == "Free" and body["token"].startswith("lc_")
+
+        me = (await client.get("/v1/me", headers=bearer(body["token"]))).json()
+        assert (me["daily"]["limit_usd"], me["monthly"]["limit_usd"]) == (0.2, 1.5)
+        chat = await client.post("/v1/chat", headers=bearer(body["token"]), json=chat_body())
+        assert chat.status_code == 200
+
+        # Each sign-up is its own person with its own allowance.
+        other = (await register(client, "198.51.100.4")).json()
+        assert other["token"] != body["token"]
+
+    invites = await harness.store.list_invites()
+    assert len(invites) == 2
+    assert all(i.id.startswith("o") and i.max_devices == 1 for i in invites)
+    assert all(i.daily_micro is None and i.monthly_micro is None for i in invites)
+
+    # Caps follow the server settings, so lowering them applies to existing sign-ups.
+    async with harness.client(open_signup=True, open_daily_usd=0.05) as client:
+        me = (await client.get("/v1/me", headers=bearer(body["token"]))).json()
+        assert me["daily"]["limit_usd"] == 0.05
+
+
+async def test_invited_people_keep_the_invite_defaults(harness: Harness) -> None:
+    token = await harness.token("mina")
+    async with harness.client(open_signup=True, open_daily_usd=0.05, daily_usd=0.5) as client:
+        me = (await client.get("/v1/me", headers=bearer(token))).json()
+        assert me["daily"]["limit_usd"] == 0.5
+
+
+async def test_register_is_rate_limited_per_ip_and_per_day(harness: Harness, clock: Clock) -> None:
+    async with harness.client(open_signup=True, signup_per_hour=2, signups_per_day=3) as client:
+        same_ip = [(await register(client)).status_code for _ in range(3)]
+        assert same_ip == [200, 200, 429]
+
+        assert (await register(client, "198.51.100.4")).status_code == 200
+        full = await register(client, "192.0.2.10")
+        assert (full.status_code, error(full)["code"]) == (429, "rate_limited")
+        assert "tomorrow" in error(full)["message"]
+
+        clock.advance(days=1)
+        assert (await register(client, "192.0.2.10")).status_code == 200
