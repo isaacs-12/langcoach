@@ -21,6 +21,7 @@ struct LibraryView: View {
     @AppStorage("libraryNoteSort") private var noteSort: NoteSortOrder = .dateDesc
     /// Every note on one dated timeline (default), or the folder tree.
     @AppStorage("libraryLayout") private var layout: LibraryLayout = .timeline
+    @AppStorage(DeveloperMode.key) private var developerMode = false
     @State private var importing = false
     @State private var pasting = false
     @State private var importError: String?
@@ -141,6 +142,11 @@ struct LibraryView: View {
 
     // MARK: - Empty state
 
+    private var driveOffered: Bool {
+        _ = developerMode  // re-render when developer mode changes
+        return DriveOffer.isOffered(auth: googleAuth, sync: driveSync)
+    }
+
     private var emptyState: some View {
         ScrollView {
             VStack(spacing: 14) {
@@ -148,8 +154,8 @@ struct LibraryView: View {
                     systemImage: "tray.and.arrow.down.fill",
                     title: "Add your class notes",
                     message: "Lang Coach turns your own lessons into flashcards, chats and translation drills. Notes you add on one device appear on your others through iCloud.",
-                    actionTitle: "Connect Google Drive…",
-                    action: { navigator.showingSources = true }
+                    actionTitle: driveOffered ? "Connect Google Drive…" : nil,
+                    action: driveOffered ? { navigator.showingSources = true } : nil
                 )
                 .frame(minHeight: 330)
                 Button { importing = true } label: {
@@ -328,7 +334,8 @@ struct LibraryView: View {
             }
             Divider()
             Button { navigator.showingSources = true } label: {
-                Label("Google Drive & Sync…", systemImage: "arrow.triangle.2.circlepath")
+                Label(driveOffered ? "Google Drive & Sync…" : "Sync & Sources…",
+                      systemImage: "arrow.triangle.2.circlepath")
             }
         } label: {
             Label("Add", systemImage: "plus")

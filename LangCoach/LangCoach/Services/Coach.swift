@@ -188,7 +188,7 @@ final class Coach {
             } catch LLMError.hosted(let code, _, _) where code == "invalid_token" {}
         }
         if !hosted.isSignedIn {
-            try await hosted.register(deviceName: AppInfo.deviceName)
+            try await hosted.register(deviceName: AppInfo.deviceKind)
         }
         AIConsent.grant(for: .hosted)
         switchProvider(to: .hosted)

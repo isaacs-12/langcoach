@@ -12,6 +12,8 @@ enum AppInfo {
     /// GitHub repository the app is released from.
     static let repo = "isaacs-12/langcoach"
     static var repoURL: URL { URL(string: "https://github.com/\(repo)")! }
+    /// docs/PRIVACY.md — also the Privacy Policy URL in App Store Connect.
+    static var privacyURL: URL { URL(string: "https://github.com/\(repo)/blob/main/docs/PRIVACY.md")! }
 
     static var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
@@ -21,7 +23,9 @@ enum AppInfo {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
     }
 
-    /// "Mac", "iPhone" or "iPad" — for copy like "runs on this iPhone".
+    /// "Mac", "iPhone" or "iPad" — for copy like "runs on this iPhone", and what a
+    /// free Lang Coach Cloud sign-up tells the server (not the device's name, which
+    /// may include the owner's).
     @MainActor
     static var deviceKind: String {
         #if os(macOS)

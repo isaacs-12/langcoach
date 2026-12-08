@@ -141,6 +141,19 @@ final class HostedAccount {
         allowance = try JSONDecoder().decode(Allowance.self, from: data)
     }
 
+    /// Turn Lang Coach Cloud off: the server deletes this device's access (its
+    /// token and device name), then the token is forgotten here. Best effort:
+    /// offline, the token is still forgotten, so nothing on this device can use it.
+    func turnOff() async {
+        if let baseURL, let token {
+            var request = URLRequest(url: baseURL.appendingPathComponent("v1/me"))
+            request.httpMethod = "DELETE"
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            _ = try? await HTTPHelper.session.data(for: request)
+        }
+        signOut()
+    }
+
     func signOut() {
         Keychain.delete(account: Self.tokenAccount)
         UserDefaults.standard.removeObject(forKey: Self.labelKey)

@@ -10,7 +10,7 @@ from typing import Annotated, Any
 import httpx
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -221,12 +221,16 @@ def create_app(
         log.error("unhandled error", exc_info=exc)
         return _error(500, "internal_error", "Something went wrong. Please try again.")
 
-    async def authenticate(request: Request) -> Principal:
+    def token_hash(request: Request) -> str | None:
         scheme, _, token = request.headers.get("authorization", "").partition(" ")
         token = token.strip()
-        principal = None
         if scheme.lower() == "bearer" and token.startswith(security.TOKEN_PREFIX):
-            principal = await db.authenticate(security.sha256(token))
+            return security.sha256(token)
+        return None
+
+    async def authenticate(request: Request) -> Principal:
+        hashed = token_hash(request)
+        principal = await db.authenticate(hashed) if hashed else None
         if principal is None:
             raise ApiError(
                 401,
@@ -320,6 +324,15 @@ def create_app(
             ),
             models=Models(chat=cfg.chat_model, quick=cfg.quick_model),
         )
+
+    @app.delete("/v1/me", status_code=204)
+    async def forget_me(request: Request, principal: Auth) -> Response:
+        """Turning Lang Coach Cloud off: delete this device's token and device name."""
+        hashed = token_hash(request)
+        if hashed:
+            await db.forget_device(hashed)
+        log.info("forget", extra={"fields": {"event": "forget", "user_id": principal.invite_id}})
+        return Response(status_code=204)
 
     @app.post("/v1/chat")
     async def chat(body: ChatRequest, principal: Auth) -> ChatResponse:

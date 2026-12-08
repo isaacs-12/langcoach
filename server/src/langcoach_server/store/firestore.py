@@ -127,6 +127,27 @@ class FirestoreStore:
         await self._invites.document(invite_id).update({"device_count": 0})
         return count
 
+    async def forget_device(self, token_hash: str) -> bool:
+        token_ref = self._tokens.document(token_hash)
+
+        @firestore.async_transactional
+        async def run(tx: Any) -> bool:
+            token = await token_ref.get(transaction=tx)
+            if not token.exists:
+                return False
+            t = token.to_dict() or {}
+            invite_ref = self._invites.document(t["invite_id"])
+            invite = await invite_ref.get(transaction=tx)
+            tx.delete(token_ref)
+            # A revoked token's slot was already freed (reset_devices zeroes the count).
+            if invite.exists and not t.get("revoked"):
+                devices = int((invite.to_dict() or {}).get("device_count", 0))
+                tx.update(invite_ref, {"device_count": max(0, devices - 1)})
+            return True
+
+        forgotten: bool = await run(self._db.transaction())
+        return forgotten
+
     async def _revoke_tokens(self, invite_id: str) -> int:
         query = self._tokens.where(filter=FieldFilter("invite_id", "==", invite_id))
         refs = [snap.reference async for snap in query.stream() if not snap.get("revoked")]
