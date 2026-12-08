@@ -30,7 +30,7 @@ enum AIConsent {
     /// Said next to the button that turns Lang Coach Cloud on or allows it:
     /// pressing it is the user's declaration ("Turning it on confirms…").
     static func adultLine(_ action: String) -> String {
-        "\(action) confirms you're 18 or older, as Google's terms for Gemini require."
+        "\(action) confirms you're 18 or older."
     }
 
     /// The disclosure for `kind`, plus the age line when it needs one.
@@ -46,20 +46,20 @@ enum AIConsent {
 
     /// Who receives what, in one or two sentences — shown wherever the user agrees.
     static func disclosure(for kind: LLMProviderKind) -> String {
-        let what = "To coach you, Lang Coach sends what you type and the parts of your lesson notes a task needs"
+        let what = "Sends what you type and needed lesson excerpts"
         switch kind {
         case .hosted:
-            return "\(what) to Lang Coach Cloud, which passes them to Google Gemini for an answer. Lang Coach Cloud doesn't keep them, and Google doesn't use them to train its models."
+            return "\(what) to Google Gemini through Lang Coach Cloud. Not stored or used for training."
         case .gemini:
-            return "\(what) to Google Gemini, using your key. On Google's free tier, Google may use them to improve its models."
+            return "\(what) to Google Gemini with your key. On the free tier, Google may train on them."
         case .openrouter:
-            return "\(what) to OpenRouter, which passes them to the provider of the model you use. Some free models' providers may keep them."
+            return "\(what) to OpenRouter and the company behind your model. Some free ones keep them."
         case .claude:
-            return "\(what) to Anthropic, using your key."
+            return "\(what) to Anthropic with your key."
         case .openai:
-            return "\(what) to OpenAI, using your key."
+            return "\(what) to OpenAI with your key."
         case .onDevice:
-            return "Everything runs on this device. Nothing is sent anywhere."
+            return "Nothing leaves this device."
         }
     }
 }

@@ -15,9 +15,9 @@ enum DriveOffer {
 
     static var importHint: String {
         #if os(macOS)
-        "To add notes from Google Drive, use Import Files and open them from your Google Drive folder (Google Drive for desktop), or link that folder below to keep it in sync."
+        "Use Import Files from your Google Drive for desktop folder, or link that folder below to keep it in sync."
         #else
-        "To add notes from Google Drive, use Import Files in the Library and pick them from Google Drive in the Files browser (it appears once the Google Drive app is installed)."
+        "Use Import Files and pick notes from Google Drive in the Files browser (needs the Google Drive app)."
         #endif
     }
 }
@@ -185,7 +185,7 @@ struct SourcesView: View {
         } header: {
             Text("Between your devices")
         } footer: {
-            Text("Notes, flashcards, review progress, chats and saved sentences sync automatically between your Mac and iPhone through your private iCloud. Nothing to set up beyond being signed in to iCloud on both.")
+            Text("Notes, cards, progress and chats sync through your private iCloud. Just sign in to iCloud on each device.")
         }
     }
 

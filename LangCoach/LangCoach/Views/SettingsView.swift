@@ -50,7 +50,7 @@ private struct AISettingsSections: View {
     var body: some View {
         @Bindable var coach = coach
         Section {
-            Picker("Provider", selection: Binding(
+            Picker("Powered by", selection: Binding(
                 get: { coach.providerKind },
                 set: { newValue in
                     coach.switchProvider(to: newValue)
@@ -59,7 +59,7 @@ private struct AISettingsSections: View {
                 }
             )) {
                 ForEach(LLMProviderKind.allCases) { kind in
-                    Text(kind.displayName).tag(kind)
+                    Text(kind.menuLabel).tag(kind)
                 }
             }
             if coach.providerKind.usesAPIKey {
@@ -70,7 +70,7 @@ private struct AISettingsSections: View {
                 consentRow
             }
         } header: {
-            Text("Coaching engine")
+            Text("AI coach")
         } footer: {
             Text(engineFooter)
         }
@@ -95,7 +95,7 @@ private struct AISettingsSections: View {
             } header: {
                 Text("Offline")
             } footer: {
-                Text("With no connection, conversation and grading fall back to Apple's on-device model where the device supports it. It's less capable than a cloud model, so replies are simpler. Flashcards, quizzes, the number trainer and saved sentences never need a connection.")
+                Text("Offline, chats and grading use Apple's on-device model, with simpler replies. Flashcards, quizzes and saved sentences always work offline.")
             }
         }
 
@@ -153,8 +153,8 @@ private struct AISettingsSections: View {
             Text("Tools")
         } footer: {
             Text(developerMode
-                 ? "The setup assistant walks through the easy options again. Korean check tests the current model on real study tasks."
-                 : "Walk through the easy setup options again: on-device, OpenRouter sign-in, or a free Gemini key.")
+                 ? "Korean check tests the current model on real study tasks."
+                 : "See the setup options again.")
         }
         .buttonStyle(.borderless)
     }
@@ -176,11 +176,11 @@ private struct AISettingsSections: View {
     private var engineFooter: String {
         switch coach.providerKind {
         case .hosted:
-            return "Lang Coach Cloud runs the AI for you, free, with a daily allowance. No account or API key needed."
+            return "Free, with a daily allowance. No account or key."
         case .onDevice:
-            return "Everything runs on this device using Apple Intelligence: free, private and offline. It's a small model, fine for word lookups and simple chats; for real conversation practice use a cloud provider (a free Gemini key works well)."
+            return "Free, private and offline. Fine for lookups and simple chats; use a cloud option for real conversation."
         default:
-            return "Bring your own API key. The chat model powers conversation practice; the quick-tasks model handles grading, sentence generation, vocab extraction and note distillation — pick a cheaper model there to save on cost. You pay your provider directly."
+            return "Uses your own \(coach.providerKind.displayName) key, billed by them. The chat model runs conversations; the quick-tasks model grades and extracts, so a cheaper one saves money."
         }
     }
 
@@ -232,7 +232,7 @@ private struct AISettingsSections: View {
         } header: {
             Text("API key")
         } footer: {
-            Text("Keys live only in the Keychain. If iCloud Keychain is on, a key saved here is available on your other devices too.")
+            Text("Stored in your Keychain, and on your other devices if iCloud Keychain is on.")
         }
         .onAppear { keyInput = coach.key(for: coach.providerKind) }
     }
@@ -354,7 +354,7 @@ private struct HostedAccountSection: View {
             Text("Lang Coach Cloud")
         } footer: {
             Text(hosted.isSignedIn
-                 ? "This device has its own access token (in the Keychain) with a daily and monthly allowance. When it runs out, Lang Coach answers on-device or with your own key until it resets."
+                 ? "When the allowance runs out, replies come from on-device AI or your own key until it resets."
                  : AIConsent.agreement(for: .hosted, action: "Turning it on"))
         }
         .task {
@@ -471,7 +471,7 @@ private struct HanjaSettingsSection: View {
         } header: {
             Text("Hanja")
         } footer: {
-            Text("Shows the Chinese characters behind Sino-Korean words — in word lookups and on the back of flashcards — and adds Roots to Flashcards, for studying the characters your words share. Hanja is looked up with your AI provider.")
+            Text("Shows the Chinese characters behind Sino-Korean words in lookups and on flashcards, and adds Roots to Flashcards. Uses your AI coach.")
         }
     }
 }
@@ -498,7 +498,7 @@ private struct SyncSettingsSections: View {
         } header: {
             Text("Sync")
         } footer: {
-            Text("Your library, flashcards, review progress, chats and saved sentences are stored in your private iCloud and kept in step across your Mac and iPhone. Lang Coach has no server of its own for your data. Google Drive and folder sources are managed from Library ▸ Sync & sources.")
+            Text("Everything syncs through your private iCloud. Lang Coach has no server of its own for your data.")
         }
     }
 }
