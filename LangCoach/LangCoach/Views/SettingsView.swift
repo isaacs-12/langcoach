@@ -66,6 +66,9 @@ private struct AISettingsSections: View {
                 modelPicker("Chat model", selection: $coach.model)
                 modelPicker("Quick-tasks model", selection: $coach.quickModel)
             }
+            if coach.needsConsent {
+                consentRow
+            }
         } header: {
             Text("Coaching engine")
         } footer: {
@@ -97,6 +100,23 @@ private struct AISettingsSections: View {
         }
 
         toolsSection
+    }
+
+    /// Nothing is sent to a cloud provider until the user allows it (`AIConsent`).
+    private var consentRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Needs your OK", systemImage: "hand.raised")
+                .font(.callout.weight(.medium))
+                .foregroundStyle(Theme.warning)
+            Text(AIConsent.disclosure(for: coach.providerKind))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Allow") { coach.grantConsent(for: coach.providerKind) }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+        }
+        .padding(.vertical, 4)
     }
 
     /// The setup assistant for everyone; the Korean check only in developer mode
@@ -153,7 +173,7 @@ private struct AISettingsSections: View {
     private var engineFooter: String {
         switch coach.providerKind {
         case .hosted:
-            return "Lang Coach Cloud runs the AI for you with a daily allowance — no API key needed, just an invite code."
+            return "Lang Coach Cloud runs the AI for you, free, with a daily allowance. No account or API key needed."
         case .onDevice:
             return "Everything runs on this device using Apple Intelligence: free, private and offline. It's a small model, fine for word lookups and simple chats; for real conversation practice use a cloud provider (a free Gemini key works well)."
         default:
@@ -196,9 +216,9 @@ private struct AISettingsSections: View {
                 .disabled(keyInput.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             .buttonStyle(.borderless)
-            statusRow(ok: coach.isConfigured,
-                      text: coach.isConfigured ? "A key is stored in your Keychain." : "No key stored yet.")
-            if coach.isConfigured {
+            statusRow(ok: coach.hasCredentials,
+                      text: coach.hasCredentials ? "A key is stored in your Keychain." : "No key stored yet.")
+            if coach.hasCredentials {
                 Button("Remove key", role: .destructive) {
                     coach.setKey("", for: coach.providerKind)
                     keyInput = ""
@@ -268,9 +288,11 @@ private struct AISettingsSections: View {
     }
 }
 
-/// Invite-code sign-in and allowance display for Lang Coach Cloud.
+/// Turning on Lang Coach Cloud (free, or with an invite in developer mode) and
+/// the allowance display.
 private struct HostedAccountSection: View {
     @Environment(Coach.self) private var coach
+    @AppStorage(DeveloperMode.key) private var developerMode = false
 
     @State private var inviteCode = ""
     @State private var working = false
@@ -281,7 +303,7 @@ private struct HostedAccountSection: View {
         @Bindable var account = hosted
         Section {
             if hosted.isSignedIn {
-                LabeledContent("Signed in as", value: hosted.label ?? "Invited tester")
+                LabeledContent("Plan", value: hosted.label ?? "Free")
                 if let allowance = hosted.allowance {
                     allowanceRow("Today", allowance.daily)
                     allowanceRow("This month", allowance.monthly)
@@ -295,22 +317,27 @@ private struct HostedAccountSection: View {
                 }
                 .buttonStyle(.borderless)
             } else {
-                if HostedConfig.defaultBaseURL.isEmpty {
+                if HostedConfig.defaultBaseURL.isEmpty || developerMode {
                     TextField("Server address (https://…)", text: $account.baseURLOverride)
                         .urlInput()
                 }
-                TextField("Invite code", text: $inviteCode)
-                    .answerInput()
                 Button {
-                    redeem()
+                    turnOn()
                 } label: {
                     if working {
                         ProgressView().controlSize(.small)
                     } else {
-                        Text("Activate")
+                        Text("Agree and turn on")
                     }
                 }
-                .disabled(working || inviteCode.trimmingCharacters(in: .whitespaces).isEmpty)
+                .disabled(working || hosted.baseURL == nil)
+                // Invites (larger allowances for friends) are a maintainer tool.
+                if developerMode {
+                    TextField("Invite code", text: $inviteCode)
+                        .answerInput()
+                    Button("Activate invite") { redeem() }
+                        .disabled(working || inviteCode.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
             }
             if let errorText {
                 Text(errorText).font(.caption).foregroundStyle(Theme.danger)
@@ -318,7 +345,9 @@ private struct HostedAccountSection: View {
         } header: {
             Text("Lang Coach Cloud")
         } footer: {
-            Text("Enter the invite code you were given. This device gets its own access token (stored in the Keychain) with a daily and monthly allowance; no API key is ever stored in the app.")
+            Text(hosted.isSignedIn
+                 ? "This device has its own access token (in the Keychain) with a daily and monthly allowance. When it runs out, Lang Coach answers on-device or with your own key until it resets."
+                 : AIConsent.disclosure(for: .hosted))
         }
         .task {
             if hosted.isSignedIn, hosted.allowance == nil { refresh() }
@@ -340,6 +369,19 @@ private struct HostedAccountSection: View {
         }
     }
 
+    private func turnOn() {
+        errorText = nil
+        working = true
+        Task {
+            defer { working = false }
+            do {
+                try await coach.connectCloud()
+            } catch {
+                errorText = error.localizedDescription
+            }
+        }
+    }
+
     private func redeem() {
         errorText = nil
         working = true
@@ -350,7 +392,7 @@ private struct HostedAccountSection: View {
                     inviteCode: inviteCode.trimmingCharacters(in: .whitespacesAndNewlines),
                     deviceName: AppInfo.deviceName)
                 inviteCode = ""
-                coach.hostedAccountChanged()
+                coach.grantConsent(for: .hosted)
             } catch {
                 errorText = error.localizedDescription
             }

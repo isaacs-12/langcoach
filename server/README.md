@@ -1,7 +1,8 @@
 # Lang Coach Cloud
 
 An authenticated, budget-capped LLM proxy for the Lang Coach apps. The server holds the
-provider API key; each invited person redeems an invite code for a device token, and every
+provider API key. With open sign-up on, any copy of the app registers for a free device
+token with a small allowance; invited people redeem an invite code for larger caps. Every
 request is metered against hard per-user and global spend caps.
 
 **Design goal: total spend is hard-bounded even if a token leaks or a client misbehaves.**
@@ -70,7 +71,8 @@ to the user.
 
 | Endpoint | Success | Errors |
 | --- | --- | --- |
-| `GET /healthz` | `{"ok": true}` | |
+| `GET /healthz`, `GET /health` | `{"ok": true}` | Cloud Run's front end swallows `/healthz` (it reserves paths ending in `z`); use `/health` there |
+| `POST /v1/auth/register` `{device_name}` | `{token, label: "Free"}` (token shown once) | `403 signup_closed`, `429 rate_limited` |
 | `POST /v1/auth/redeem` `{invite_code, device_name}` | `{token, label}` (token shown once) | `404 invalid_invite`, `403 invite_revoked`, `409 device_limit`, `429 rate_limited` |
 | `GET /v1/me` (Bearer) | `{label, daily, monthly, models}` | `401 invalid_token` |
 | `POST /v1/chat` (Bearer) `{tier, system, messages, temperature}` | `{text, usage, budget}` | `401 invalid_token`, `413 request_too_large`, `422 invalid_request`, `429 rate_limited` (+`Retry-After`), `429 budget_exceeded` (+`resets_at`), `502 upstream_error`, `503 service_paused`, `504 upstream_timeout` |
@@ -94,15 +96,20 @@ read).
 | `MAX_MESSAGES` | `80` | |
 | `MAX_BODY_BYTES` | `1000000` | Rejected before parsing |
 | `DAILY_USD` / `MONTHLY_USD` | `0.50` / `5.00` | Per-user defaults; overridable per invite |
-| `GLOBAL_MONTHLY_USD` | `25.00` | Across all users |
+| `GLOBAL_MONTHLY_USD` | `80.00` | Across all users |
 | `REQUESTS_PER_MINUTE` | `20` | Per user, fixed window, stored in the store |
 | `REDEEM_PER_HOUR` | `10` | Per client IP |
 | `MAX_DEVICES` | `4` | Default tokens per invite |
+| `OPEN_SIGNUP` | `false` | `true` lets any app register (`/v1/auth/register`) |
+| `OPEN_DAILY_USD` / `OPEN_MONTHLY_USD` | `1.00` / `30.00` | Per sign-up; changes apply to existing sign-ups |
+| `SIGNUP_PER_HOUR` | `3` | Per client IP |
+| `SIGNUPS_PER_DAY` | `200` | Across everyone; bounds allowance farming |
 | `KILL_SWITCH` | `false` | `true` makes `/v1/chat` return `503 service_paused` |
 | `CHARGE_UNKNOWN_OUTCOMES` | `true` | See "Failure accounting" |
 | `REQUEST_TIMEOUT_SECONDS` | `60` | Upstream call |
 | `TRUSTED_PROXY_HOPS` | `1` | See "Client IP" |
 | `GEMINI_THINKING_BUDGET` | `0` | `none` omits the field |
+| `GEMINI_THINKING_BUDGETS` | `{}` | JSON per-model overrides, merged over `DEFAULT_GEMINI_THINKING_BUDGETS` (flash-lite: omitted) |
 | `ANTHROPIC_EFFORT` | `low` | `none` omits the field |
 | `STORE` | `sqlite` | `sqlite` \| `firestore` |
 | `SQLITE_PATH` | `langcoach.db` | |
@@ -113,8 +120,11 @@ Provider notes:
 - **Gemini** bills thinking tokens as output and counts them against
   `maxOutputTokens`. Thinking is disabled by default (`thinkingBudget: 0`) so a 1024-token
   reply is not consumed by reasoning. Models that cannot disable thinking (Pro-class) need
-  `LANGCOACH_GEMINI_THINKING_BUDGET=none` and a larger output ceiling. `thinkingBudget: 0`
-  has not yet been checked against the 3.x models; if they reject it, use `none`.
+  `LANGCOACH_GEMINI_THINKING_BUDGET=none` and a larger output ceiling. Checked live on
+  2026-12-07: `gemini-3.5-flash-lite` rejects `thinkingBudget: 0` (400) but doesn't think
+  without it, so the field is omitted for flash-lite by default
+  (`DEFAULT_GEMINI_THINKING_BUDGETS`). `gemini-3.8-flash` accepts 0 yet still thinks on some
+  prompts (hundreds of output tokens for a one-line reply), so budget its caps accordingly.
 - **Anthropic** defaults to `claude-opus-5-5` (chat) and `claude-haiku-5-5` (quick);
   `claude-sonnet-5-5` is also in the price table as a cheaper chat option. `temperature` is
   not forwarded because current Claude models reject non-default sampling parameters. These
@@ -178,9 +188,12 @@ gcloud config set project $PROJECT
 gcloud services enable run.googleapis.com cloudbuild.googleapis.com \
   artifactregistry.googleapis.com secretmanager.googleapis.com firestore.googleapis.com
 
-# Firestore in native mode, plus TTL cleanup for rate-limit counters
-gcloud firestore databases create --location=nam5 --type=firestore-native
-gcloud firestore fields ttls update expires_at --collection-group=rate_limits --enable-ttl
+# Firestore in native mode, plus TTL cleanup for rate-limit counters. In a project that
+# already uses Firestore, give Lang Coach its own named database (and add
+# LANGCOACH_FIRESTORE_DATABASE=langcoach to the deploy's env vars below).
+gcloud firestore databases create --database=langcoach --location=nam5 --type=firestore-native
+gcloud firestore fields ttls update expires_at --database=langcoach \
+  --collection-group=rate_limits --enable-ttl
 
 # Provider key in Secret Manager (read from stdin so it stays out of shell history)
 gcloud secrets create langcoach-provider-key --replication-policy=automatic --data-file=-
@@ -199,7 +212,7 @@ gcloud run deploy langcoach --source . --region $REGION \
   --min-instances 0 --max-instances 2 --concurrency 20 \
   --cpu 1 --memory 512Mi --timeout 120 \
   --set-secrets LANGCOACH_API_KEY=langcoach-provider-key:latest \
-  --set-env-vars LANGCOACH_STORE=firestore,LANGCOACH_PROVIDER=gemini
+  --set-env-vars LANGCOACH_STORE=firestore,LANGCOACH_FIRESTORE_DATABASE=langcoach,LANGCOACH_PROVIDER=gemini,LANGCOACH_OPEN_SIGNUP=true
 
 gcloud run services describe langcoach --region $REGION --format='value(status.url)'
 ```
@@ -229,6 +242,12 @@ The admin CLI talks to the store directly. Against production, authenticate with
 export LANGCOACH_STORE=firestore LANGCOACH_FIRESTORE_PROJECT=$PROJECT
 alias lc='uv run --extra gcp langcoach-admin'
 ```
+
+**Open sign-ups**
+
+Each sign-up is a one-device invite labelled `Free`, with an id starting with `o`. They
+show up in `list-invites` and `usage`; act on one by its id (`lc revoke-invite o1a2b3c4d5e6`).
+To stop new sign-ups without touching existing ones, set `LANGCOACH_OPEN_SIGNUP=false`.
 
 **Invites**
 

@@ -100,6 +100,10 @@ class RedeemRequest(BaseModel):
     device_name: str = Field(min_length=1, max_length=100)
 
 
+class RegisterRequest(BaseModel):
+    device_name: str = Field(min_length=1, max_length=100)
+
+
 class RedeemResponse(BaseModel):
     token: str
     label: str

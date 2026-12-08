@@ -101,7 +101,7 @@ def test_usage_report_and_pause(db: Path, capsys: pytest.CaptureFixture[str]) ->
     _, out, _ = run(capsys, "usage")
     (row,) = [line for line in out.splitlines() if "mina" in line]
     assert row.split()[2:] == ["2", "2000", "1000", "1.5000"]
-    assert "Global: $1.5000 of $25.00 cap (serving)" in out
+    assert "Global: $1.5000 of $80.00 cap (serving)" in out
     assert "mina" not in run(capsys, "usage", "--month", "2001-01")[1]
 
     assert run(capsys, "pause")[0] == 0

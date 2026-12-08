@@ -116,14 +116,18 @@ enum LLMError: LocalizedError {
     case offline
     /// The on-device model can't be used (unsupported device, still downloading, …).
     case onDeviceUnavailable(String)
-    /// A structured refusal from Lang Coach Cloud (budget reached, paused, bad token…).
+    /// A structured refusal from Lang Coach Cloud (paused, bad token…).
     case hosted(code: String, message: String, retryable: Bool)
+    /// Lang Coach Cloud's daily or monthly allowance is used up until `resetsAt`.
+    case allowanceUsed(message: String, resetsAt: Date?)
+    /// A cloud provider is set up, but the user hasn't agreed to send it their data yet.
+    case needsConsent(LLMProviderKind)
 
     var errorDescription: String? {
         switch self {
         case .missingKey(let p):
             switch p {
-            case .hosted: return "Lang Coach Cloud isn't set up yet. Enter your invite code in Settings."
+            case .hosted: return "Lang Coach Cloud isn't turned on for this device yet. Turn it on in Settings."
             case .onDevice: return "The on-device model isn't available on this device."
             default: return "No API key set for \(p.displayName). Add one in Settings."
             }
@@ -137,6 +141,19 @@ enum LLMError: LocalizedError {
             return "On-device AI isn't available: \(why)"
         case .hosted(_, let message, _):
             return message
+        case .allowanceUsed(let message, _):
+            return message
+        case .needsConsent(let p):
+            return "AI coaching is off until you allow Lang Coach to send your practice to \(p.displayName). Tap Set up to review."
+        }
+    }
+
+    /// Failures where answering on-device beats failing: no connection, or Lang
+    /// Coach Cloud's allowance is used up for now.
+    var allowsDeviceFallback: Bool {
+        switch self {
+        case .offline, .allowanceUsed: return true
+        default: return false
         }
     }
 

@@ -135,10 +135,17 @@ class GeminiProvider(_HttpProvider):
     BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
     def __init__(
-        self, client: httpx.AsyncClient, api_key: str, *, thinking_budget: int | None = 0
+        self,
+        client: httpx.AsyncClient,
+        api_key: str,
+        *,
+        thinking_budget: int | None = 0,
+        thinking_budgets: Mapping[str, int | None] | None = None,
     ) -> None:
+        """`thinking_budgets` overrides `thinking_budget` per model; None omits the field."""
         super().__init__(client, api_key)
         self._thinking_budget = thinking_budget
+        self._thinking_budgets = dict(thinking_budgets or {})
 
     async def generate(
         self,
@@ -152,8 +159,9 @@ class GeminiProvider(_HttpProvider):
         config: dict[str, Any] = {"maxOutputTokens": max_output_tokens}
         if temperature is not None:
             config["temperature"] = temperature
-        if self._thinking_budget is not None:
-            config["thinkingConfig"] = {"thinkingBudget": self._thinking_budget}
+        budget = self._thinking_budgets.get(model, self._thinking_budget)
+        if budget is not None:
+            config["thinkingConfig"] = {"thinkingBudget": budget}
         body: dict[str, Any] = {
             "contents": [
                 {
@@ -291,7 +299,12 @@ def build_provider(settings: Settings, client: httpx.AsyncClient) -> Provider:
     key = settings.api_key.get_secret_value()
     match settings.provider:
         case "gemini":
-            return GeminiProvider(client, key, thinking_budget=settings.gemini_thinking_budget)
+            return GeminiProvider(
+                client,
+                key,
+                thinking_budget=settings.gemini_thinking_budget,
+                thinking_budgets=settings.gemini_thinking_table,
+            )
         case "anthropic":
             return AnthropicProvider(client, key, effort=settings.anthropic_effort)
         case "openai":
