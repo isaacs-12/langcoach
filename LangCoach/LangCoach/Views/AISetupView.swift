@@ -22,7 +22,6 @@ struct AISetupView: View {
     @State private var connectedLabel: String?
     @State private var cloudWorking = false
     @State private var cloudError: String?
-    @State private var confirmedAdult = AIConsent.isAdultConfirmed
 
     private enum GeminiState: Equatable {
         case idle, checking, ok, failed(String)
@@ -121,16 +120,13 @@ struct AISetupView: View {
             badge: "Needs your OK",
             highlighted: true
         ) {
-            Text(AIConsent.disclosure(for: kind))
-            let askAge = AIConsent.requiresAdult(kind)
-            if askAge { AdultCheck(isOn: $confirmedAdult) }
+            Text(AIConsent.agreement(for: kind, action: "Allowing it"))
             Button("Allow") {
-                if askAge { AIConsent.confirmAdult() }
+                if AIConsent.requiresAdult(kind) { AIConsent.confirmAdult() }
                 coach.grantConsent(for: kind)
                 finish(kind.displayName)
             }
             .buttonStyle(.borderedProminent)
-            .disabled(askAge && !confirmedAdult)
         }
     }
 
@@ -143,18 +139,17 @@ struct AISetupView: View {
         OptionCard(
             icon: "cloud",
             title: "Lang Coach Cloud",
-            badge: "Recommended · free · no setup",
+            badge: "Recommended · free",
             highlighted: true
         ) {
             Text("A good cloud model, free, with a daily allowance. No account or key needed.")
-            Text(AIConsent.disclosure(for: .hosted))
+            Text(AIConsent.agreement(for: .hosted, action: "Turning it on"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            AdultCheck(isOn: $confirmedAdult)
             HStack(spacing: 10) {
                 Button("Agree and turn on") { startCloud() }
                     .buttonStyle(.borderedProminent)
-                    .disabled(cloudWorking || !confirmedAdult)
+                    .disabled(cloudWorking)
                 if cloudWorking { ProgressView().controlSize(.small) }
             }
             if let cloudError {
@@ -413,6 +408,16 @@ private struct OptionCard<Content: View>: View {
     let highlighted: Bool
     @ViewBuilder var content: Content
 
+    private var badgeView: some View {
+        Text(badge)
+            .font(.caption2.weight(.medium))
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 8).padding(.vertical, 2)
+            .background((highlighted ? Theme.success : Color.secondary).opacity(0.15), in: Capsule())
+            .foregroundStyle(highlighted ? Theme.success : .secondary)
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: icon)
@@ -420,13 +425,17 @@ private struct OptionCard<Content: View>: View {
                 .foregroundStyle(highlighted ? Theme.accent : .secondary)
                 .frame(width: 28)
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Text(title).font(.headline)
-                    Text(badge)
-                        .font(.caption2.weight(.medium))
-                        .padding(.horizontal, 8).padding(.vertical, 2)
-                        .background((highlighted ? Theme.success : Color.secondary).opacity(0.15), in: Capsule())
-                        .foregroundStyle(highlighted ? Theme.success : .secondary)
+                // Title and badge share a line when they fit; otherwise the badge
+                // goes under the title. Neither wraps, so every pill is one line.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        Text(title).font(.headline).fixedSize()
+                        badgeView
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(title).font(.headline)
+                        badgeView
+                    }
                 }
                 content
                     .font(.callout)
@@ -443,18 +452,3 @@ private struct OptionCard<Content: View>: View {
     }
 }
 
-/// "I'm 18 or older", asked before Lang Coach Cloud is turned on or allowed
-/// (`AIConsent.requiresAdult`); the button it guards stays disabled until it's on.
-struct AdultCheck: View {
-    @Binding var isOn: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Toggle("I'm 18 or older", isOn: $isOn)
-            Text(AIConsent.adultNote)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-}

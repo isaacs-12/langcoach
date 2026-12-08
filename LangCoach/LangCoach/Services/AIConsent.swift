@@ -27,7 +27,17 @@ enum AIConsent {
 
     static func confirmAdult() { UserDefaults.standard.set(true, forKey: adultKey) }
 
-    static let adultNote = "Lang Coach Cloud is for people 18 and older, as Google's terms for Gemini require. Under 18? On-device AI works without it."
+    /// Said next to the button that turns Lang Coach Cloud on or allows it:
+    /// pressing it is the user's declaration ("Turning it on confirms…").
+    static func adultLine(_ action: String) -> String {
+        "\(action) confirms you're 18 or older, as Google's terms for Gemini require."
+    }
+
+    /// The disclosure for `kind`, plus the age line when it needs one.
+    static func agreement(for kind: LLMProviderKind, action: String) -> String {
+        let text = disclosure(for: kind)
+        return requiresAdult(kind) ? "\(text) \(adultLine(action))" : text
+    }
 
     static func grant(for kind: LLMProviderKind) {
         guard kind != .onDevice else { return }

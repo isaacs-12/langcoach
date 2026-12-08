@@ -46,7 +46,6 @@ private struct AISettingsSections: View {
     @State private var saved = false
     @State private var signingIn: Task<Void, Never>?
     @State private var signInError: String?
-    @State private var confirmedAdult = AIConsent.isAdultConfirmed
 
     var body: some View {
         @Bindable var coach = coach
@@ -109,19 +108,16 @@ private struct AISettingsSections: View {
             Label("Needs your OK", systemImage: "hand.raised")
                 .font(.callout.weight(.medium))
                 .foregroundStyle(Theme.warning)
-            Text(AIConsent.disclosure(for: coach.providerKind))
+            Text(AIConsent.agreement(for: coach.providerKind, action: "Allowing it"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            let askAge = AIConsent.requiresAdult(coach.providerKind)
-            if askAge { AdultCheck(isOn: $confirmedAdult) }
             Button("Allow") {
-                if askAge { AIConsent.confirmAdult() }
+                if AIConsent.requiresAdult(coach.providerKind) { AIConsent.confirmAdult() }
                 coach.grantConsent(for: coach.providerKind)
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
-            .disabled(askAge && !confirmedAdult)
         }
         .padding(.vertical, 4)
     }
@@ -304,7 +300,6 @@ private struct HostedAccountSection: View {
     @State private var inviteCode = ""
     @State private var working = false
     @State private var errorText: String?
-    @State private var confirmedAdult = AIConsent.isAdultConfirmed
 
     var body: some View {
         let hosted = coach.hosted
@@ -334,7 +329,6 @@ private struct HostedAccountSection: View {
                     TextField("Server address (https://…)", text: $account.baseURLOverride)
                         .urlInput()
                 }
-                AdultCheck(isOn: $confirmedAdult)
                 Button {
                     turnOn()
                 } label: {
@@ -344,7 +338,7 @@ private struct HostedAccountSection: View {
                         Text("Agree and turn on")
                     }
                 }
-                .disabled(working || hosted.baseURL == nil || !confirmedAdult)
+                .disabled(working || hosted.baseURL == nil)
                 // Invites (larger allowances for friends) are a maintainer tool.
                 if developerMode {
                     TextField("Invite code", text: $inviteCode)
@@ -361,7 +355,7 @@ private struct HostedAccountSection: View {
         } footer: {
             Text(hosted.isSignedIn
                  ? "This device has its own access token (in the Keychain) with a daily and monthly allowance. When it runs out, Lang Coach answers on-device or with your own key until it resets."
-                 : AIConsent.disclosure(for: .hosted))
+                 : AIConsent.agreement(for: .hosted, action: "Turning it on"))
         }
         .task {
             if hosted.isSignedIn, hosted.allowance == nil { refresh() }
