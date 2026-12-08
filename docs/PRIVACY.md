@@ -1,6 +1,6 @@
 # Lang Coach privacy policy
 
-_Last updated: December 7, 2026_
+_Last updated: December 8, 2026_
 
 Lang Coach is a Korean study app for iPhone, iPad and Mac. It's built to keep your
 study material on your own devices. This page explains what leaves your device, who
@@ -80,9 +80,12 @@ To remove access, sign out of Google in the Library's sync settings, or at
   version. GitHub sees your IP address, as with any website.
 - **Hearing words read aloud:** uses Apple's on-device voices.
 
-## Children
+## Age
 
-Lang Coach is meant for adults and isn't directed at children.
+Lang Coach Cloud is for people 18 and older, because Google's terms for the Gemini API
+require it. The app asks you to confirm your age before turning Lang Coach Cloud on.
+The rest of the app, including on-device AI, works at any age. Lang Coach isn't
+directed at children.
 
 ## Changes and contact
 

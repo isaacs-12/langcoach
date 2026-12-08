@@ -72,14 +72,14 @@ struct AISetupView: View {
                 .overlay(Text("한").font(.title2.weight(.bold)).foregroundStyle(.white))
             VStack(alignment: .leading, spacing: 2) {
                 Text("Choose how Lang Coach thinks").font(.title3.weight(.semibold))
-                Text("Pick one. You can change it later in Settings.")
+                Text("You can change this later in Settings.")
                     .font(.callout).foregroundStyle(.secondary)
             }
         }
     }
 
     private func connectedBanner(_ label: String) -> some View {
-        Label("Connected to \(label). You're ready to practice.", systemImage: "checkmark.circle.fill")
+        Label("Connected to \(label).", systemImage: "checkmark.circle.fill")
             .font(.callout.weight(.medium))
             .foregroundStyle(Theme.success)
             .padding(10)
@@ -120,8 +120,9 @@ struct AISetupView: View {
             badge: "Needs your OK",
             highlighted: true
         ) {
-            Text(AIConsent.disclosure(for: kind))
+            Text(AIConsent.agreement(for: kind, action: "Allowing it"))
             Button("Allow") {
+                if AIConsent.requiresAdult(kind) { AIConsent.confirmAdult() }
                 coach.grantConsent(for: kind)
                 finish(kind.displayName)
             }
@@ -138,11 +139,11 @@ struct AISetupView: View {
         OptionCard(
             icon: "cloud",
             title: "Lang Coach Cloud",
-            badge: "Recommended · free · no setup",
+            badge: "Recommended · free",
             highlighted: true
         ) {
-            Text("A good cloud model, free, with a daily allowance. No account or key needed.")
-            Text(AIConsent.disclosure(for: .hosted))
+            Text("A strong cloud model with a free daily allowance. No account or key.")
+            Text(AIConsent.agreement(for: .hosted, action: "Turning it on"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
             HStack(spacing: 10) {
@@ -159,6 +160,7 @@ struct AISetupView: View {
 
     private func startCloud() {
         cloudError = nil
+        AIConsent.confirmAdult()
         cloudWorking = true
         Task {
             defer { cloudWorking = false }
@@ -178,10 +180,10 @@ struct AISetupView: View {
         return OptionCard(
             icon: Self.deviceIcon,
             title: "On this \(AppInfo.deviceKind)",
-            badge: "Free · offline · basic",
+            badge: "Private · offline",
             highlighted: false
         ) {
-            Text("Uses Apple Intelligence, so nothing leaves your \(AppInfo.deviceKind). It's a small model: fine for word lookups and simple chats, but its Korean is much weaker than the cloud options.")
+            Text("Apple Intelligence. Fine for lookups and simple chats; its Korean is basic.")
             if let reason {
                 Label(reason, systemImage: "info.circle")
                     .font(.caption)
@@ -202,22 +204,22 @@ struct AISetupView: View {
         OptionCard(
             icon: "person.crop.circle.badge.checkmark",
             title: "Sign in with OpenRouter",
-            badge: "One click · free models",
+            badge: "Free models",
             highlighted: false
         ) {
-            Text("Sign in with Google or email in your browser. No key to copy. Free models allow about 50 requests a day.")
+            Text("Sign in with Google or email. Free models allow about 50 requests a day.")
             Text(AIConsent.disclosure(for: .openrouter))
                 .font(.caption)
                 .foregroundStyle(.secondary)
             #if os(iOS)
-            Text("New to OpenRouter? After creating your account, close the page and tap Sign in again.")
+            Text("New account? Close the page and tap Sign in again.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             #endif
             HStack(spacing: 10) {
                 if openRouterTask != nil {
                     ProgressView().controlSize(.small)
-                    Text("Finish signing in in your browser…").font(.caption).foregroundStyle(.secondary)
+                    Text("Finish in your browser…").font(.caption).foregroundStyle(.secondary)
                     Button("Cancel") {
                         openRouterTask?.cancel()
                         openRouterTask = nil
@@ -263,17 +265,15 @@ struct AISetupView: View {
         OptionCard(
             icon: "key",
             title: "Free Google Gemini key",
-            badge: cloudAvailable ? "Free · about 1 minute" : "Recommended · about 1 minute",
+            badge: cloudAvailable ? "Free · 1 minute" : "Recommended · 1 minute",
             highlighted: !cloudAvailable
         ) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("1. Open Google AI Studio and sign in with Google.")
+                Text("1. In AI Studio, create an API key and copy it.")
                 #if os(macOS)
-                Text("2. Click **Create API key**, then copy it.")
-                Text("3. Come back and click **Paste**.")
+                Text("2. Come back and click **Paste**.")
                 #else
-                Text("2. Tap **Create API key**, then copy it.")
-                Text("3. Come back and tap **Paste**.")
+                Text("2. Come back and tap **Paste**.")
                 #endif
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -406,6 +406,16 @@ private struct OptionCard<Content: View>: View {
     let highlighted: Bool
     @ViewBuilder var content: Content
 
+    private var badgeView: some View {
+        Text(badge)
+            .font(.caption2.weight(.medium))
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 8).padding(.vertical, 2)
+            .background((highlighted ? Theme.success : Color.secondary).opacity(0.15), in: Capsule())
+            .foregroundStyle(highlighted ? Theme.success : .secondary)
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: icon)
@@ -413,13 +423,17 @@ private struct OptionCard<Content: View>: View {
                 .foregroundStyle(highlighted ? Theme.accent : .secondary)
                 .frame(width: 28)
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Text(title).font(.headline)
-                    Text(badge)
-                        .font(.caption2.weight(.medium))
-                        .padding(.horizontal, 8).padding(.vertical, 2)
-                        .background((highlighted ? Theme.success : Color.secondary).opacity(0.15), in: Capsule())
-                        .foregroundStyle(highlighted ? Theme.success : .secondary)
+                // Title and badge share a line when they fit; otherwise the badge
+                // goes under the title. Neither wraps, so every pill is one line.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        Text(title).font(.headline).fixedSize()
+                        badgeView
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(title).font(.headline)
+                        badgeView
+                    }
                 }
                 content
                     .font(.callout)
@@ -435,3 +449,4 @@ private struct OptionCard<Content: View>: View {
         )
     }
 }
+

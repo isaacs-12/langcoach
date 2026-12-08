@@ -104,9 +104,9 @@ struct OnDeviceClient: LLMClient {
         }
         switch generation {
         case .exceededContextWindowSize:
-            return LLMError.onDeviceUnavailable("that's too much text for the on-device model. Try a shorter note or a cloud provider.")
+            return LLMError.onDeviceUnavailable("that's too much text for the on-device model. Try a shorter note, or a cloud option in Settings.")
         case .guardrailViolation, .refusal:
-            return LLMError.onDeviceUnavailable("the on-device model declined this request. Try rephrasing, or use a cloud provider.")
+            return LLMError.onDeviceUnavailable("the on-device model declined this request. Try rephrasing, or a cloud option in Settings.")
         case .unsupportedLanguageOrLocale:
             return LLMError.onDeviceUnavailable("the on-device model doesn't support Korean on this device.")
         case .assetsUnavailable:

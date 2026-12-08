@@ -180,6 +180,8 @@ final class Coach {
     /// Turns on Lang Coach Cloud's free allowance for this device and switches
     /// to it. Calling this is the user's consent (the caller shows the disclosure).
     func connectCloud() async throws {
+        // The button's text is the declaration (`AIConsent.agreement`); never sign up without it.
+        guard AIConsent.isAdultConfirmed else { throw LLMError.needsConsent(.hosted) }
         if hosted.isSignedIn {
             // A token from another server, or one that was revoked, can't be reused
             // (the Keychain keeps it across reinstalls): checking it signs it out.

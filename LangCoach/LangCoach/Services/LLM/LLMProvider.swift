@@ -43,6 +43,15 @@ enum LLMProviderKind: String, CaseIterable, Identifiable, Codable {
         }
     }
 
+    /// How Settings' "Powered by" menu names it, saying what each choice needs.
+    var menuLabel: String {
+        switch self {
+        case .hosted: return "Lang Coach Cloud (free)"
+        case .onDevice: return "This device (Apple Intelligence)"
+        default: return "\(displayName) (your own key)"
+        }
+    }
+
     /// Whether the user supplies their own provider API key.
     var usesAPIKey: Bool {
         switch self {
