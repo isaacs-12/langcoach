@@ -326,6 +326,9 @@ private struct StudyButton: View {
     let title: String
     let pool: [Flashcard]
     let distractorPool: [Flashcard]
+    /// The pool is in an order the user chose (an arranged deck), so "In
+    /// order" keeps it.
+    var keepsOrder = false
     @Binding var showSetup: Bool
     var onStudy: (StudyRequest) -> Void
     var onDrill: (DrillRequest) -> Void
@@ -339,7 +342,8 @@ private struct StudyButton: View {
         .tint(Theme.accent)
         .disabled(pool.isEmpty)
         .popover(isPresented: $showSetup, arrowEdge: .bottom) {
-            StudySetupView(title: title, pool: pool, distractorPool: distractorPool) { request in
+            StudySetupView(title: title, pool: pool, distractorPool: distractorPool,
+                           keepsOrder: keepsOrder) { request in
                 showSetup = false
                 onStudy(request)
             } onDrill: { request in
@@ -368,9 +372,10 @@ private struct DeckDetailView: View {
     @State private var renaming = false
     @State private var renameText = ""
 
+    private var query: String { search.trimmingCharacters(in: .whitespaces) }
+
     private var visibleCards: [Flashcard] {
-        let sorted = Flashcard.newestFirst(deck.allCards)
-        let query = search.trimmingCharacters(in: .whitespaces)
+        let sorted = deck.orderedCards
         guard !query.isEmpty else { return sorted }
         return sorted.filter {
             $0.korean.localizedCaseInsensitiveContains(query) || $0.english.localizedCaseInsensitiveContains(query)
@@ -393,7 +398,8 @@ private struct DeckDetailView: View {
                     Button { addingCard = true } label: { Label("Add", systemImage: "plus") }
                         .buttonStyle(.bordered)
                         .controlSize(.large)
-                    StudyButton(title: deck.name, pool: deck.allCards, distractorPool: allCards,
+                    StudyButton(title: deck.name, pool: deck.orderedCards, distractorPool: allCards,
+                                keepsOrder: deck.isArranged,
                                 showSetup: $showSetup, onStudy: onStudy, onDrill: onDrill)
                 }
                 // Hand-made decks link their lesson cards one by one instead.
@@ -448,6 +454,8 @@ private struct DeckDetailView: View {
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
                 }
+                // Touch and drag to rearrange (not while a search hides cards).
+                .onMove(perform: query.isEmpty ? move : nil)
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
@@ -477,7 +485,11 @@ private struct DeckDetailView: View {
                     LessonLink(doc: lesson, compact: true)
                 }
             }
-            Spacer(minLength: 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture { editing = card }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint("Edit this card")
             if card.isNew {
                 Text("NEW")
                     .font(.caption2.weight(.bold))
@@ -526,6 +538,8 @@ private struct DeckDetailView: View {
                 ForEach(others) { other in
                     Button(other.name) {
                         card.deck = other
+                        // Unplaced, so it shows at the top of its new deck.
+                        card.position = 0
                         try? context.save()
                     }
                 }
@@ -533,6 +547,14 @@ private struct DeckDetailView: View {
                 Label("Move to", systemImage: "folder")
             }
         }
+    }
+
+    /// Saves a drag in the card list as the deck's hand arrangement.
+    private func move(from source: IndexSet, to destination: Int) {
+        var cards = deck.orderedCards
+        cards.move(fromOffsets: source, toOffset: destination)
+        deck.arrange(cards)
+        try? context.save()
     }
 
     private func delete(_ card: Flashcard) {

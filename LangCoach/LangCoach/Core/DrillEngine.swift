@@ -286,6 +286,17 @@ struct LearnSession: Sendable {
         let gap = correct ? Self.reaskAfterRecognized : Self.reaskAfterMiss
         queue.insert(id, at: min(gap, queue.count))
     }
+
+    /// "Keep practicing": the learner answered right but wants the card again
+    /// (a guess, a slip of memory). Call it on the session as it was *before*
+    /// `record` — the card stays at its stage and comes back as soon as a miss
+    /// would, but still counts as right the first time.
+    mutating func practiceAgain(_ question: DrillQuestion) {
+        let id = question.card.id
+        if firstTry[id] == nil { firstTry[id] = true }
+        queue.removeAll { $0 == id }
+        queue.insert(id, at: min(Self.reaskAfterMiss, queue.count))
+    }
 }
 
 /// Day-level study activity → streaks.

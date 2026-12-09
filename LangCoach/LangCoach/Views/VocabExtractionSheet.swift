@@ -34,10 +34,9 @@ struct VocabExtractionSheet: View {
         .sheetFrame(width: 560, height: 560)
         .onAppear {
             newDeckName = document.title
-            if let last = DeckMemory.deck(from: lastDeckData, in: decks) {
-                deckChoice = .existing
-                existingDeck = last
-            }
+            // A lesson's vocab gets a deck of its own by default; "Existing"
+            // starts on the deck last added to, one tap away.
+            existingDeck = DeckMemory.deck(from: lastDeckData, in: decks)
             if phase == .idle { extract() }
         }
     }

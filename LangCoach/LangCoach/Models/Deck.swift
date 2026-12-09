@@ -32,6 +32,26 @@ final class Deck {
     /// The deck's cards (never nil — an unloaded/empty relationship reads as []).
     var allCards: [Flashcard] { cards ?? [] }
 
+    /// The deck's cards in the order it shows them. Until the user drags them
+    /// into an order, newest-taught first; after that, their arrangement, with
+    /// cards added since (still unplaced) on top, newest first.
+    var orderedCards: [Flashcard] {
+        let cards = allCards
+        let placed = cards.filter { $0.position > 0 }
+            .sorted { ($0.position, $0.createdAt) < ($1.position, $1.createdAt) }
+        return Flashcard.newestFirst(cards.filter { $0.position <= 0 }) + placed
+    }
+
+    /// Whether the user has arranged this deck's cards by hand.
+    var isArranged: Bool { allCards.contains { $0.position > 0 } }
+
+    /// Saves `cards` (the whole deck, in its new order) as the hand arrangement.
+    func arrange(_ cards: [Flashcard]) {
+        for (offset, card) in cards.enumerated() where card.position != offset + 1 {
+            card.position = offset + 1
+        }
+    }
+
     /// Cards that are due for review right now.
     func dueCards(asOf date: Date = .now) -> [Flashcard] {
         allCards.filter { $0.dueDate <= date }.sorted { $0.dueDate < $1.dueDate }

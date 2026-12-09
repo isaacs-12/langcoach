@@ -21,6 +21,9 @@ struct DrillSessionView: View {
     @State private var missed: [DrillCard] = []
     /// Learn mode's adaptive queue; nil for a fixed quiz.
     @State private var learn: LearnSession?
+    /// The answer on screen: whether it was marked right, and what it changed,
+    /// so the learner can overrule the verdict before moving on.
+    @State private var verdict: Verdict?
     @FocusState private var typingFocused: Bool
 
     private var current: DrillQuestion? {
@@ -28,6 +31,16 @@ struct DrillSessionView: View {
     }
 
     private var answered: Bool { selectedChoice != nil || typedResult != nil }
+
+    /// The last answer's verdict, with what's needed to overrule it.
+    private struct Verdict {
+        var correct: Bool
+        /// Learn's queue before this answer was recorded.
+        var sessionBefore: LearnSession?
+        /// The card's schedule before this answer, when the answer reviewed it.
+        var scheduleBefore: (card: Flashcard, state: SRSState)?
+        var overruled = false
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -210,6 +223,7 @@ struct DrillSessionView: View {
 
     private func footer(_ question: DrillQuestion) -> some View {
         HStack {
+            if answered { overruleControl(question) }
             if !question.kind.isMultipleChoice, !answered {
                 Button("I don't know") {
                     typed = ""
@@ -237,6 +251,32 @@ struct DrillSessionView: View {
             }
         }
         .padding()
+    }
+
+    /// "I got it right" after a miss (not after "I don't know"); in Learn,
+    /// "Keep practicing" after a right answer.
+    @ViewBuilder
+    private func overruleControl(_ question: DrillQuestion) -> some View {
+        if let verdict {
+            if verdict.overruled {
+                Label(verdict.correct ? "Coming back soon" : "Counted as right",
+                      systemImage: verdict.correct ? "arrow.uturn.backward" : "checkmark")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if !verdict.correct, question.kind.isMultipleChoice || !typed.isEmpty {
+                Button { countAsRight(question) } label: {
+                    Label("I got it right", systemImage: "checkmark.circle")
+                }
+                .buttonStyle(.borderless)
+                .font(.callout)
+            } else if verdict.correct, learn != nil {
+                Button { keepPracticing(question) } label: {
+                    Label("Keep practicing", systemImage: "arrow.uturn.backward.circle")
+                }
+                .buttonStyle(.borderless)
+                .font(.callout)
+            }
+        }
     }
 
     // MARK: - Summary
@@ -356,6 +396,7 @@ struct DrillSessionView: View {
     private func finish(_ question: DrillQuestion, correct: Bool) {
         // Learn asks cards repeatedly; only the first attempt is a review.
         let firstAttempt = learn.map { $0.firstTry[question.card.id] == nil } ?? true
+        var verdict = Verdict(correct: correct, sessionBefore: learn)
         learn?.record(question, correct: correct)
         if correct {
             correctCount += 1
@@ -368,12 +409,45 @@ struct DrillSessionView: View {
         // drilling keeps the spaced-repetition schedule honest without
         // resetting cards that weren't up for review.
         if firstAttempt, let card = cardsByID[question.card.id], card.isDue {
+            verdict.scheduleBefore = (card, card.srsState)
             card.review(correct ? .good : .again)
         }
+        self.verdict = verdict
         StudyActivity.record(.drillAnswer, in: context)
     }
 
+    /// The learner overrules a miss (a typo the checker didn't forgive, a
+    /// synonym, a mis-tap): it's recorded as right instead.
+    private func countAsRight(_ question: DrillQuestion) {
+        guard var verdict, !verdict.correct, !verdict.overruled else { return }
+        if let before = verdict.sessionBefore {
+            learn = before
+            learn?.record(question, correct: true)
+        }
+        if let (card, state) = verdict.scheduleBefore {
+            card.srsState = state
+            card.review(.good)
+        }
+        if let i = missed.lastIndex(where: { $0.id == question.card.id }) { missed.remove(at: i) }
+        correctCount += 1
+        verdict.overruled = true
+        self.verdict = verdict
+        Haptics.success()
+    }
+
+    /// Learn: a right answer the learner doesn't trust (a guess) — the card
+    /// comes back soon without counting as a miss.
+    private func keepPracticing(_ question: DrillQuestion) {
+        guard var verdict, verdict.correct, !verdict.overruled, let before = verdict.sessionBefore else { return }
+        learn = before
+        learn?.practiceAgain(question)
+        verdict.overruled = true
+        self.verdict = verdict
+        Haptics.tap()
+    }
+
     private func advance() {
+        verdict = nil
         selectedChoice = nil
         typedResult = nil
         typed = ""

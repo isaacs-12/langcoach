@@ -19,6 +19,9 @@ final class Flashcard {
     var hanja: String = ""
     /// Whether `hanja` has been looked up (so "" means native, not unknown).
     var hanjaChecked: Bool = false
+    /// Where the user dragged this card in its deck (1 = top); 0 until the deck
+    /// is arranged by hand, and for cards added since. See `Deck.orderedCards`.
+    var position: Int = 0
 
     // MARK: SM-2 scheduling state
     var dueDate: Date = Date()
