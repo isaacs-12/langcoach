@@ -30,7 +30,10 @@ enum StudyOrder: String, CaseIterable, Identifiable {
 }
 
 /// Builds the ordered queue for a session from a pool of cards.
-func resolveStudyCards(_ pool: [Flashcard], filter: StudyFilter, order: StudyOrder) -> [Flashcard] {
+/// `keepsOrder`: the pool is already in the user's own order (an arranged
+/// deck), which "In order" then follows instead of the lesson order.
+func resolveStudyCards(_ pool: [Flashcard], filter: StudyFilter, order: StudyOrder,
+                       keepsOrder: Bool = false) -> [Flashcard] {
     var result: [Flashcard]
     switch filter {
     case .all: result = pool
@@ -43,7 +46,7 @@ func resolveStudyCards(_ pool: [Flashcard], filter: StudyFilter, order: StudyOrd
         // due date when cramming what's due.
         if filter == .due {
             result.sort { $0.dueDate < $1.dueDate }
-        } else {
+        } else if !keepsOrder {
             result = Flashcard.oldestFirst(result)
         }
     case .shuffle:
@@ -118,6 +121,8 @@ struct StudySetupView: View {
     let pool: [Flashcard]
     /// Every card the user has — the source of wrong answers for drills.
     let distractorPool: [Flashcard]
+    /// The pool is in the user's own order; "In order" follows it.
+    let keepsOrder: Bool
     var onStudy: (StudyRequest) -> Void
     var onDrill: (DrillRequest) -> Void
 
@@ -128,11 +133,12 @@ struct StudySetupView: View {
     @AppStorage("study.typeAnswers") private var typeAnswers = false
     @AppStorage("study.quizFormats") private var quizFormatsRaw = "multipleChoice,written"
 
-    init(title: String, pool: [Flashcard], distractorPool: [Flashcard],
+    init(title: String, pool: [Flashcard], distractorPool: [Flashcard], keepsOrder: Bool = false,
          onStudy: @escaping (StudyRequest) -> Void, onDrill: @escaping (DrillRequest) -> Void) {
         self.title = title
         self.pool = pool
         self.distractorPool = distractorPool
+        self.keepsOrder = keepsOrder
         self.onStudy = onStudy
         self.onDrill = onDrill
         // Default to what's due when there is something due.
@@ -141,7 +147,8 @@ struct StudySetupView: View {
 
     private var resolved: [Flashcard] {
         // Learn and Quiz always mix the order; only flashcards offer "in order".
-        resolveStudyCards(pool, filter: filter, order: mode == .flashcards ? order : .shuffle)
+        resolveStudyCards(pool, filter: filter, order: mode == .flashcards ? order : .shuffle,
+                          keepsOrder: keepsOrder)
     }
 
     private var quizFormats: Set<QuestionFormat> {
@@ -266,12 +273,22 @@ struct StudySessionView: View {
     @State private var typed = ""
     @State private var typedResult: AnswerChecker.Result?
     @State private var openCharacter: HanjaRoute?
+    @State private var editingCard: Flashcard?
     @FocusState private var typingFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
             SessionTopBar(title: title,
                           subtitle: "\(reviewedCount) reviewed · \(max(0, queue.count - index)) left") {
+                if let card = currentCard, card.deck != nil {
+                    Button { editingCard = card } label: {
+                        Image(systemName: "pencil")
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .help("Edit this card")
+                    .accessibilityLabel("Edit this card")
+                }
                 if let card = currentCard {
                     Button {
                         card.isStarred.toggle()
@@ -305,6 +322,9 @@ struct StudySessionView: View {
         .background(PracticeBackground())
         .onAppear(perform: startSession)
         .sheet(item: $openCharacter) { HanjaCharacterSheet(character: $0.character) }
+        .sheet(item: $editingCard) { card in
+            if let deck = card.deck { CardEditorView(deck: deck, card: card) }
+        }
     }
 
     private var currentCard: Flashcard? {

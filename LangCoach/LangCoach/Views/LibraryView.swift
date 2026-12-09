@@ -25,6 +25,9 @@ struct LibraryView: View {
     @State private var importing = false
     @State private var pasting = false
     @State private var importError: String?
+    /// Picked files that look like notes already in the Library, awaiting the
+    /// user's call: skip them or import a second copy.
+    @State private var duplicates: [NoteProcessor.LoadedNote] = []
     /// Expanded folder IDs (session-only disclosure state).
     @State private var expandedFolders: Set<PersistentIdentifier> = []
     @State private var drag = DragContext()
@@ -90,6 +93,21 @@ struct LibraryView: View {
         }
         .sheet(isPresented: $navigator.showingSources) { SourcesView() }
         .sheet(isPresented: $pasting) { PasteNoteSheet() }
+        .alert(duplicatesTitle, isPresented: Binding(
+            get: { !duplicates.isEmpty },
+            set: { if !$0 { duplicates = [] } }
+        )) {
+            Button("Skip", role: .cancel) { duplicates = [] }
+            Button("Import a copy") { importDuplicates() }
+            if duplicates.count == 1, let existing = duplicates.first?.duplicateOf {
+                Button("Open existing note") {
+                    duplicates = []
+                    navigator.show(existing)
+                }
+            }
+        } message: {
+            Text(duplicatesMessage)
+        }
         .alert("Import problem", isPresented: Binding(
             get: { importError != nil },
             set: { if !$0 { importError = nil } }
@@ -374,7 +392,26 @@ struct LibraryView: View {
             if !outcome.failures.isEmpty {
                 importError = outcome.failures.joined(separator: "\n")
             }
+            duplicates = outcome.duplicates
         }
+    }
+
+    private func importDuplicates() {
+        let added = processor.add(duplicates)
+        duplicates = []
+        if let last = added.last { selection = [last] }
+    }
+
+    private var duplicatesTitle: String {
+        guard let first = duplicates.first else { return "" }
+        return duplicates.count == 1
+            ? "“\(first.title)” is already in your Library"
+            : "\(duplicates.count) of these notes are already in your Library"
+    }
+
+    private var duplicatesMessage: String {
+        let names = duplicates.count == 1 ? "" : duplicates.map { "“\($0.title)”" }.joined(separator: ", ") + "\n\n"
+        return names + "Importing again adds a second copy, with its own flashcards and study progress."
     }
 
     // MARK: - Folders

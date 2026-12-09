@@ -261,6 +261,46 @@ final class DrillEngineTests: XCTestCase {
         XCTAssertEqual(order[2], first.card.id)
     }
 
+    func testLearnOverrideMissAsRight() {
+        var rng = SeededRNG(7)
+        var learn = LearnSession(cards: Array(cards.prefix(6)), pool: cards, answerIn: .english)
+        let first = learn.next(using: &rng)!
+        let before = learn
+        learn.record(first, correct: false)
+        // "I got it right": replay the answer from before it was recorded.
+        learn = before
+        learn.record(first, correct: true)
+        XCTAssertEqual(learn.firstTry[first.card.id], true)
+        var next: [DrillQuestion] = []
+        while let q = learn.next(using: &rng), next.count < 5 {
+            next.append(q)
+            learn.record(q, correct: true)
+        }
+        // Not back as a miss (third); back later, now written.
+        XCTAssertNotEqual(next[1].card.id, first.card.id)
+        let again = next.first { $0.card.id == first.card.id }
+        XCTAssertEqual(again?.kind.isMultipleChoice, false)
+    }
+
+    func testLearnKeepPracticingRightAnswer() {
+        var rng = SeededRNG(8)
+        var learn = LearnSession(cards: Array(cards.prefix(6)), pool: cards, answerIn: .english)
+        let first = learn.next(using: &rng)!
+        // Answered right, then "Keep practicing" instead of recording it.
+        learn.practiceAgain(first)
+        XCTAssertEqual(learn.firstTry[first.card.id], true)
+        var order: [DrillQuestion] = []
+        for _ in 0..<3 {
+            let q = learn.next(using: &rng)!
+            order.append(q)
+            learn.record(q, correct: true)
+        }
+        // Comes back as soon as a miss would, still multiple choice.
+        XCTAssertEqual(order[2].card.id, first.card.id)
+        XCTAssertTrue(order[2].kind.isMultipleChoice)
+        XCTAssertEqual(learn.learned, 0)
+    }
+
     func testDuplicateMeaningsNeverAppearAsDistractors() {
         var rng = SeededRNG(3)
         let pool = [
@@ -575,5 +615,37 @@ final class HanjaTests: XCTestCase {
     func testSessionIsEmptyWithoutEnoughWords() {
         var rng = SeededRNG(1)
         XCTAssertTrue(RootDrill.makeSession(words: [word("학교", "學校")], count: 5, using: &rng).isEmpty)
+    }
+}
+
+final class NoteDuplicatesTests: XCTestCase {
+    private func note(_ title: String, _ file: String, _ text: String) -> NoteDuplicates.Fingerprint {
+        .init(title: title, filename: file, text: text)
+    }
+
+    func testSameTextIsDuplicateWhateverTheSpacing() {
+        let a = note("Lesson 5", "lesson5.docx", "안녕하세요\n\n오늘은  날씨가 좋아요")
+        let b = note("Copy", "other.txt", "안녕하세요 오늘은 날씨가 좋아요 ")
+        XCTAssertTrue(NoteDuplicates.isDuplicate(b, of: a))
+    }
+
+    func testSameFileAndTitleIsDuplicateEvenWhenEdited() {
+        let a = note("Lesson 5", "Lesson 5.docx", "old text")
+        XCTAssertTrue(NoteDuplicates.isDuplicate(note("lesson 5", "lesson 5.DOCX", "new text"), of: a))
+    }
+
+    func testDifferentNotesAreNotDuplicates() {
+        let a = note("Lesson 5", "Lesson 5.docx", "first")
+        XCTAssertFalse(NoteDuplicates.isDuplicate(note("Lesson 6", "Lesson 6.docx", "second"), of: a))
+        // Same title from a different file (e.g. "Notes") isn't enough.
+        XCTAssertFalse(NoteDuplicates.isDuplicate(note("Lesson 5", "Notes.docx", "second"), of: a))
+        // Two empty notes aren't the same note.
+        XCTAssertFalse(NoteDuplicates.isDuplicate(note("A", "a.txt", " "), of: note("B", "b.txt", "")))
+    }
+
+    func testFirstMatch() {
+        let existing = [note("A", "a.txt", "one"), note("B", "b.txt", "two")]
+        XCTAssertEqual(NoteDuplicates.firstMatch(for: note("X", "x.txt", "two"), in: existing), 1)
+        XCTAssertNil(NoteDuplicates.firstMatch(for: note("X", "x.txt", "three"), in: existing))
     }
 }

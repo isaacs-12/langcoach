@@ -51,10 +51,26 @@ final class NoteProcessor {
 
     // MARK: - Importing
 
+    /// A file read for import but not yet added to the Library.
+    struct LoadedNote: Identifiable {
+        let id = UUID()
+        var title: String
+        var filename: String
+        var text: String
+        var formatted: Data?
+        var created: Date?
+        /// A note already in the Library that this looks like a second copy of.
+        var duplicateOf: StudyDocument?
+    }
+
     /// Imports files the user picked (or dropped), filing them under `folder`.
-    /// Returns the new notes and a human-readable line per failure.
-    func importFiles(_ urls: [URL], into folder: NoteFolder? = nil, googleToken: String? = nil) async -> (imported: [StudyDocument], failures: [String]) {
-        var imported: [StudyDocument] = []
+    /// New notes are added straight away; files that look like notes already in
+    /// the Library are held back in `duplicates` for the user to decide on
+    /// (`add(_:into:)` imports them anyway). Failures come back as one
+    /// human-readable line each.
+    func importFiles(_ urls: [URL], into folder: NoteFolder? = nil, googleToken: String? = nil) async
+        -> (imported: [StudyDocument], duplicates: [LoadedNote], failures: [String]) {
+        var loaded: [LoadedNote] = []
         var failures: [String] = []
         for url in urls {
             // The app is sandboxed: picked files are only readable inside this scope.
@@ -63,18 +79,43 @@ final class NoteProcessor {
             do {
                 let (title, text, formatted) = try await DocumentImporter.load(from: url, googleToken: googleToken)
                 let created = (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate
-                let doc = StudyDocument(title: title, sourceFilename: url.lastPathComponent,
-                                        text: text, formattedData: formatted, sourceCreated: created,
-                                        folder: folder)
-                context.insert(doc)
-                imported.append(doc)
+                loaded.append(LoadedNote(title: title, filename: url.lastPathComponent, text: text,
+                                         formatted: formatted, created: created))
             } catch {
                 failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
             }
         }
+        let existing = (try? context.fetch(FetchDescriptor<StudyDocument>())) ?? []
+        let prints = existing.map { NoteDuplicates.Fingerprint(title: $0.title, filename: $0.sourceFilename, text: $0.text) }
+        var fresh: [LoadedNote] = []
+        var duplicates: [LoadedNote] = []
+        for var note in loaded {
+            let fingerprint = NoteDuplicates.Fingerprint(title: note.title, filename: note.filename, text: note.text)
+            if let match = NoteDuplicates.firstMatch(for: fingerprint, in: prints) {
+                note.duplicateOf = existing[match]
+                duplicates.append(note)
+            } else if fresh.contains(where: { NoteDuplicates.isDuplicate(fingerprint, of: .init(
+                title: $0.title, filename: $0.filename, text: $0.text)) }) {
+                continue // the same file twice in one pick
+            } else {
+                fresh.append(note)
+            }
+        }
+        return (add(fresh, into: folder), duplicates, failures)
+    }
+
+    /// Adds notes read by `importFiles` to the Library.
+    @discardableResult
+    func add(_ notes: [LoadedNote], into folder: NoteFolder? = nil) -> [StudyDocument] {
+        guard !notes.isEmpty else { return [] }
+        let docs = notes.map {
+            StudyDocument(title: $0.title, sourceFilename: $0.filename, text: $0.text,
+                          formattedData: $0.formatted, sourceCreated: $0.created, folder: folder)
+        }
+        docs.forEach(context.insert)
         try? context.save()
-        distill(imported)
-        return (imported, failures)
+        distill(docs)
+        return docs
     }
 
     /// Adds a note from pasted text — the quickest way to get a lesson onto a phone.
